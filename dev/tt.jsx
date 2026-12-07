@@ -47576,6 +47576,26 @@ function JaGrammarReview({ track }) {
   )
 }
 
+// ══ v780 — THE PLAYER FITS THE SCREEN (playerFitSetEnabled, on) ═══════════════════════════════════════════════════════════════════════════════
+// The Player used to be minHeight 100vh under the app's 56px sticky header, so the page was always taller than the screen (on a phone 100vh is the tall viewport, so taller still) and the green progress line and
+// the controls scrolled up under the header ("I always need to scroll to see it"). Now: the Player is one screen high minus the header (the dynamic viewport height where the browser has it), the progress line and the
+// controls row sit in one sticky block just under the header, and the page returns to the top when the Player opens. Off = the v779 layout exactly.
+const PLAYER_TOP_OFFSET = 56      // the app header's height (the header is position sticky, top 0, height 56)
+const PLAYER_FIT = { on: true }
+function playerFitSetEnabled(on) { PLAYER_FIT.on = !!on }
+function playerFitOn() { return !!PLAYER_FIT.on }
+function playerMinHeight() {
+  if (!playerFitOn()) return '100vh'
+  let dyn = false
+  try { dyn = typeof CSS !== 'undefined' && !!CSS.supports && CSS.supports('height', '100dvh') } catch (e) {}
+  return 'calc(' + (dyn ? '100dvh' : '100vh') + ' - ' + PLAYER_TOP_OFFSET + 'px)'
+}
+function PlayerTop({ children }) {
+  return playerFitOn()
+    ? <div style={{ position:'sticky', top:PLAYER_TOP_OFFSET, zIndex:20, background:'var(--bg)' }}>{children}</div>
+    : <>{children}</>
+}
+
 function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQuality, targetLang, startCompleted, onListening }) {
   // §12 — target-language code for TTS. Defaults to Thai so the Thai runtime is
   // byte-for-byte unchanged; the Japanese runtime passes 'ja'.
@@ -47597,6 +47617,8 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
   const readingOf    = p => (!p ? '' : (p.reading || ''))
   const pairs = track.pairs || []
   const [idx, setIdx] = useState(track.bookmark || 0)
+  // v780: the Player opens at the top of the page (the page used to keep the scroll position of the screen before it, which put the controls under the header)
+  useEffect(() => { if (!playerFitOn()) return; try { window.scrollTo(0, 0) } catch (e) {} }, [])
   // The icon used to be a 2-second local flash that reverted regardless of whether
   // anything was saved. It now reflects the PERSISTED bookmark for the pair being
   // viewed, so navigating between pairs shows the correct state for each.
@@ -47887,8 +47909,9 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
   const barColor = speaking ? (phase==='prompt' ? '#4a90e2' : 'var(--gold)') : 'var(--surface2)'
 
   return (
-    <div style={{ background:'var(--bg)', minHeight:'100vh', display:'flex', flexDirection:'column', maxWidth:500, margin:'0 auto', userSelect:'none' }}>
+    <div style={{ background:'var(--bg)', minHeight:playerMinHeight(), display:'flex', flexDirection:'column', maxWidth:500, margin:'0 auto', userSelect:'none' }}>
 
+      <PlayerTop>
       {/* Overall progress — top */}
       <div style={{ height:3, background:'var(--surface2)' }}>
         <div style={{ height:'100%', width:`${overallPct}%`, background:'linear-gradient(90deg,#d4a94a,#10b981)', transition:'width 0.5s ease' }} />
@@ -47920,6 +47943,7 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
           style={{ background: bookmarked ? '#1a2a00' : 'var(--surface)', border:`1px solid ${bookmarked ? '#4a7a00' : 'var(--border)'}`, borderRadius:20, padding:'5px 10px', cursor:'pointer', color: bookmarked ? '#86c900' : 'var(--muted)', fontSize:12, fontWeight:600, fontFamily:'Sarabun,sans-serif', transition:'all 0.2s' }}>
           {bookmarked ? '🔖 Saved · Pair ' + (idx + 1) : '🔖 Pair ' + (idx + 1)}</button>
       </div>
+      </PlayerTop>
 
       {/* Resume from bookmark banner */}
       {track.bookmark > 0 && idx === (track.bookmark || 0) && !playing && (

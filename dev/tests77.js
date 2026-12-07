@@ -137,8 +137,11 @@ const learned = (list, k) => list.slice(0, k).map(w => ({ ...w, status: 'learnin
     const Zb = Zv.map(w => ({ ...w })); Zb.push({ ...Zb[0], id: 9992, chinese: '再见', pinyin: 'zàijiàn', english: 'goodbye', status: 'learning', introducedAt: '2026-08-01', lastSeen: '2026-09-20', dueDate: '2026-09-25' })
     const z2 = await c.zhGen2MainTrack({ targets: tZ, vocab: Zb, apiKey: null, model: 'm', scene: zScene, onLog: () => {} })
     T('F11', 'Mandarin: a due 再见 in the bank is rated as the closing word (framing: close)', z2.track.framingWords && z2.track.framingWords.length === 1 && z2.track.framingWords[0].wordId === 9992 && z2.track.framingWords[0].framing === 'close', z2.track.framingWords)
+    // 7 Dec (v781, the owner's request that the words of a track that has not been reviewed yet are left out of the next track): the two apps now hand the framing-word picker the word list with the held words
+    // marked (heldVocab, the same list as `vocab` in every field) so an opening / closing word is never one of a track that is still unrated. Only the name of that argument changed; the call, the Daily-only rule and the
+    // Revision exemption this check pins are the same.
     T('F12', 'both apps attach the framing words to every new Daily track (standard generator too) and never to a Revision track',
-      /stampTrackMode\(trackMode === 'revision' \? rawTrack : jazhAttachFramingWords\(rawTrack, vocab, 'ja'\)/.test(SRC) && /stampTrackMode\(\(trackMode === 'revision' \|\| trackMode === 'srs'\) \? rawTrack : jazhAttachFramingWords\(rawTrack, vocab, 'zh'\)/.test(SRC))
+      /stampTrackMode\(trackMode === 'revision' \? rawTrack : jazhAttachFramingWords\(rawTrack, (held)?[vV]ocab, 'ja'\)/.test(SRC) && /stampTrackMode\(\(trackMode === 'revision' \|\| trackMode === 'srs'\) \? rawTrack : jazhAttachFramingWords\(rawTrack, (held)?[vV]ocab, 'zh'\)/.test(SRC))
   }
 
   // ══ S — the Mandarin scene reaches generation ═════════════════════════════════════════════════

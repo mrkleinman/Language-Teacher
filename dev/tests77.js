@@ -56,10 +56,15 @@ const learned = (list, k) => list.slice(0, k).map(w => ({ ...w, status: 'learnin
 
     // — the daily cap —
     const dTrack = (date, extra) => ({ date, trackMode: 'daily', mode: 'daily', createdAt: date, pairs: [], ...(extra || {}) })
-    const three = [dTrack(today), dTrack(today), dTrack(today)]
+    // 7 Dec — THE OWNER'S CHANGE FROM 3 TO 5 DAILY TRACKS A DAY (v781; tests120 B has the full allowance suite). This suite pinned the old fixed 3 ("three Daily Tracks today: a fourth is refused").
+    // The allowance is now ONE function, dailyTrackCap() (5 by default), and the message is built from it, so these checks take the number from it instead of pinning 3 or 5: the Dailies of the day are
+    // as many as the allowance, the next one is refused with the message built from the same number. Nothing else of this check changed.
+    const capN = c.ev('dailyTrackCap')(), capMsg = 'You already have ' + capN + ' tracks for today. Come back tomorrow! \u{1F389}'
+    const three = Array.from({ length: capN }, () => dTrack(today))
     const g3 = gate({ lang: 'ja', targets: full('ja', Jv), vocab: Jv, trackMode: 'daily', tracks: three })
-    T('G7', 'three Daily Tracks today: a fourth is refused with Thai\'s message, for both languages', g3 && g3.code === 'DAILY_CAP' && g3.message === 'You already have 3 tracks for today. Come back tomorrow! \u{1F389}' &&
-      gate({ lang: 'zh', targets: full('zh', Zv), vocab: Zv, trackMode: 'daily', tracks: three }).code === 'DAILY_CAP' && SRC.includes("'You already have 3 tracks for today. Come back tomorrow! \u{1F389}'".replace('\u{1F389}', '🎉')))
+    T('G7', 'as many Daily Tracks today as the allowance (5): the next is refused with Thai\'s message, for both languages', capN === 5 && g3 && g3.code === 'DAILY_CAP' && g3.message === capMsg && g3.message === c.ev('dailyTrackCapMessage')() &&
+      gate({ lang: 'zh', targets: full('zh', Zv), vocab: Zv, trackMode: 'daily', tracks: three }).code === 'DAILY_CAP' && gate({ lang: 'ja', targets: full('ja', Jv), vocab: Jv, trackMode: 'daily', tracks: three.slice(0, capN - 1) }) === null &&
+      SRC.includes("'You already have ' + dailyTrackCap() + ' tracks for today. Come back tomorrow! \\u{1F389}'"))
     T('G8', 'two Dailies today are still fine; only DAILY tracks count (a Revision or Listening Track never uses the allowance)',
       gate({ lang: 'ja', targets: full('ja', Jv), vocab: Jv, trackMode: 'daily', tracks: three.slice(0, 2) }) === null &&
       gate({ lang: 'ja', targets: full('ja', Jv), vocab: Jv, trackMode: 'daily', tracks: [...three.slice(0, 2), dTrack(today, { trackMode: 'revision', mode: 'revision' }), dTrack(today, { trackType: 'listening' }), dTrack(today, { trackMode: 'srs' })] }) === null)
@@ -67,8 +72,9 @@ const learned = (list, k) => list.slice(0, k).map(w => ({ ...w, status: 'learnin
       daily([dTrack(today), dTrack(enGB), dTrack(today.slice(0, 8) + '01', { createdAt: '2020-01-01T00:00:00Z', date: '2020-01-01' })]) === 2 &&
       daily([{ trackMode: 'daily', createdAt: new Date().toISOString() }]) === 1)
     // the Thai screen keeps its own rule untouched
-    T('G10', 'Thai is unchanged: the same two gates in its own generator (3 per day excluding custom targets; blocked selection)',
-      /if \(todayCount >= 3 && !customTargets\) \{/.test(SRC) && /setError\('TRACK_SELECTION_BLOCKED eligible=' \+ _selection\.blocked\.eligible/.test(SRC) && /trackModeOf\(t\) === 'daily'\)\.length/.test(SRC))
+    // 7 Dec (the owner's change from 3 to 5): the Thai screen keeps its own counting and its own gate; the number it compares with is the one allowance function, dailyTrackCap() (was a fixed 3)
+    T('G10', 'Thai is unchanged: the same two gates in its own generator (the allowance per day excluding custom targets; blocked selection)',
+      /if \(todayCount >= dailyTrackCap\(\) && !customTargets\) \{/.test(SRC) && /setError\('TRACK_SELECTION_BLOCKED eligible=' \+ _selection\.blocked\.eligible/.test(SRC) && /trackModeOf\(t\) === 'daily'\)\.length/.test(SRC))
   }
 
   // ══ F — greeting and parting in the test generator ═══════════════════════════════════════════

@@ -100,9 +100,11 @@ const html = el => RDS.renderToStaticMarkup(el).replace(/<[^>]+>/g, ' ').replace
       (g => g && g.code === 'TRACK_SELECTION_BLOCKED' && /nothing to practise yet/.test(g.message))(gate({ lang, targets: [], vocab: L.vocab, trackMode: 'daily', tracks: [] })) &&
       (g => g && g.code === 'TRACK_SELECTION_BLOCKED')(gate({ lang, targets: [], vocab: L.vocab, trackMode: 'revision', tracks: [] })) &&
       !!lost && lost.code === 'TRACK_SELECTION_BLOCKED' && /eligible=4 required=30/.test(lost.message) && /vocabulary-data problem/.test(lost.message), lost)
-    // the 3-per-day cap is untouched
-    const today = new Date().toISOString(), four = [1, 2, 3, 4].map(() => ({ createdAt: today, date: today.slice(0, 10), trackMode: 'daily', language: lang, pairs: [] }))
-    T('B2-' + lang, lang + ': the fourth Daily in one day is still refused, short or not', (gate({ lang, targets: few, vocab: L.vocab, trackMode: 'daily', tracks: four }) || {}).code === 'DAILY_CAP')
+    // the daily allowance is untouched by the short-track rule
+    // 7 Dec — the owner's change from 3 to 5 Daily tracks a day (v781): this check pinned "the fourth Daily is refused" with a list of four. The allowance is one function now (dailyTrackCap(), 5 by default):
+    // the list is as long as the allowance and the Daily after it is refused, short or not (the cap is still not touched by a short track). Nothing else of the check changed.
+    const today = new Date().toISOString(), four = Array.from({ length: ev('dailyTrackCap')() }, () => ({ createdAt: today, date: today.slice(0, 10), trackMode: 'daily', language: lang, pairs: [] }))
+    T('B2-' + lang, lang + ': the Daily after the day\'s allowance (was the fourth, now the sixth) is still refused, short or not', (gate({ lang, targets: few, vocab: L.vocab, trackMode: 'daily', tracks: four }) || {}).code === 'DAILY_CAP' && (gate({ lang, targets: few, vocab: L.vocab, trackMode: 'daily', tracks: four.slice(1) }) || {}).code !== 'DAILY_CAP')
   }
 
   // ═════ B — the contract function ══════════════════════════════════════════════════════════════

@@ -36683,9 +36683,16 @@ function enforceTrackTargetContract(selection, o) {
 
 
 // ══ Thai-workflow parity for Japanese and Mandarin — start gate, daily cap, framing words ═════════════════════════════
-// Thai refuses to start a lesson that cannot hold its full set of targets (TRACK_SELECTION_BLOCKED) and refuses a fourth Daily
+// Thai refuses to start a lesson that cannot hold its full set of targets (TRACK_SELECTION_BLOCKED) and refuses a Daily past the day's allowance (dailyTrackCap(), 5 since 7 Dec; it was a fourth)
 // Track in one day. Japanese and Mandarin now follow the same two rules, with the same wording, BEFORE any paid request.
-const DAILY_TRACK_CAP = 3
+// The day's allowance of DAILY tracks (7 Dec, the owner's change: 3 → 5). ONE source of truth for the number and for the words the learner is told: the Thai generator and the shared Japanese / Mandarin /
+// Cantonese start gate both read dailyTrackCap() and dailyTrackCapMessage(). dailyTrackCapSet(3) puts v780 back; a setting that is not a whole number from 1 up falls back to the default. Only DAILY tracks count
+// (a Revision or Listening track never uses the allowance) and each language counts its own track list, because each language has its own list.
+const DAILY_TRACK_CAP_DEFAULT = 5
+const DAILY_CAP = { n: DAILY_TRACK_CAP_DEFAULT }
+function dailyTrackCap() { return DAILY_CAP.n }
+function dailyTrackCapSet(n) { const k = Math.floor(Number(n)); DAILY_CAP.n = Number.isFinite(k) && k >= 1 && k <= 99 ? k : DAILY_TRACK_CAP_DEFAULT; return DAILY_CAP.n }
+function dailyTrackCapMessage() { return 'You already have ' + dailyTrackCap() + ' tracks for today. Come back tomorrow! \u{1F389}' }
 // today's date in each of the two stamps tracks carry: Thai's en-GB "12 Nov 2026" and the ja/zh ISO day "2026-11-12"
 function dailyTrackDayStamps(now) {
   const d = now instanceof Date ? now : new Date()
@@ -36699,8 +36706,8 @@ function dailyTracksToday(tracks, now) {
 // null when the lesson may start; else { code, message } — the same two messages the Thai screen shows
 function jazhStartGate(o) {
   const opts = o || {}, lang = opts.lang, targets = opts.targets || []
-  if (dailyTracksToday(opts.tracks, opts.now) >= DAILY_TRACK_CAP)
-    return { code: 'DAILY_CAP', message: 'You already have ' + DAILY_TRACK_CAP + ' tracks for today. Come back tomorrow! \u{1F389}' }
+  if (dailyTracksToday(opts.tracks, opts.now) >= dailyTrackCap())
+    return { code: 'DAILY_CAP', message: dailyTrackCapMessage() }
   let blocked = null
   try {
     const mode = opts.trackMode === 'revision' || opts.trackMode === 'srs' ? 'revision' : 'daily'
@@ -46782,14 +46789,14 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
       try {
         let pairs, _g2 = null
         if (apiKey) {
-          // Block if 3 tracks already generated today
+          // Block when the day's allowance of Daily tracks (dailyTrackCap(): 5, the owner's change from 3 on 7 Dec) is already used
           const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
           // Only DAILY tracks count toward the daily cap. Counting revision tracks
           // meant three revision sessions blocked that day's Daily Track outright.
           const todayCount = (tracks || []).filter(t => t.date === today && trackModeOf(t) === 'daily').length
-          if (todayCount >= 3 && !customTargets) {
+          if (todayCount >= dailyTrackCap() && !customTargets) {
             setPhase('error')
-            setError('You already have 3 tracks for today. Come back tomorrow! 🎉')
+            setError(dailyTrackCapMessage())
             return
           }
           // v645: never start a short track — a Daily/Revision lesson is 30 targets or nothing
@@ -57730,7 +57737,7 @@ function MandarinGenerator({ vocab, targets, selection, cred, trackMode, tracks,
   }, [])
   const [zhScene, setZhScene] = useState(null)
   async function buildZhScene() {
-    // Thai's two start rules, before any paid request: a 4th Daily Track in one day, and a lesson that cannot hold its 30 targets
+    // Thai's two start rules, before any paid request: a Daily Track past the day's allowance (dailyTrackCap()), and a lesson that cannot hold its 30 targets
     const _gate = jazhStartGate({ lang: 'zh', targets, tracks, vocab, trackMode })
     if (_gate) { setError(_gate.message); setPhase('error'); return }
     setPhase('scene_building')
@@ -59034,7 +59041,7 @@ function JapaneseGenerator({ vocab, targets, selection, register: registerProp, 
     if (!aiRunRef.current) aiRunRef.current = aiBeginRun('ja-track')
     if (!apiKey) { setError('No API key configured. Japanese uses the same key as Thai \u2014 add one in Settings.'); setPhase('error'); return }
     if (!targets || !targets.length) { setError('No Japanese targets available.'); setPhase('error'); return }
-    // Thai's two start rules, before any paid request: a 4th Daily Track in one day, and a lesson that cannot hold its 30 targets
+    // Thai's two start rules, before any paid request: a Daily Track past the day's allowance (dailyTrackCap()), and a lesson that cannot hold its 30 targets
     const _gate = jazhStartGate({ lang: 'ja', targets, tracks, vocab, trackMode })
     if (_gate) { setError(_gate.message); setPhase('error'); return }
     try {

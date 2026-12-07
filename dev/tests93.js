@@ -184,7 +184,9 @@ const fn = (name, body) => { const i = SRC.indexOf(name); return i < 0 ? '' : SR
     const Vb = c.initCantoneseVocab(), gate = c.ev('jazhStartGate')
     const full = Vb.slice(0, 30).map(w => ({ ...w, selectionRole: 'review' })), tiny = Vb.slice(0, 12).map(w => ({ ...w }))
     const today = new Date().toISOString()
-    const four = [1, 2, 3, 4].map(i => ({ createdAt: today, date: today.slice(0, 10), trackMode: 'daily', language: 'yue', pairs: [] }))
+    // 7 Dec — the owner's change from 3 to 5 Daily tracks a day (v781): the list of Dailies that uses the allowance up is as long as dailyTrackCap() says (it was a fixed list of four for the old three);
+    // S1 below still checks that the Daily after them is refused, and its title says "a 4th Daily" no more than that was the old number
+    const four = Array.from({ length: c.ev('dailyTrackCap')() }, i => ({ createdAt: today, date: today.slice(0, 10), trackMode: 'daily', language: 'yue', pairs: [] }))
     const gt = gate({ lang: 'yue', targets: tiny.map(w => ({ ...w, selectionRole: 'new' })), vocab: tiny, trackMode: 'daily', tracks: [] })
     const shortDaily = gate({ lang: 'yue', targets: tiny.map(w => ({ ...w, selectionRole: 'new' })), vocab: tiny, trackMode: 'daily', tracks: [] })
     const shortRev = gate({ lang: 'yue', targets: tiny.map(w => ({ ...w, selectionRole: 'review' })), vocab: tiny, trackMode: 'revision', tracks: [] })

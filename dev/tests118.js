@@ -380,7 +380,10 @@ async function probe(on) {
       return [REFCHK(got, REF.doneUsedUp), { got, want: REF.doneUsedUp }] })
   await TT('I4', 'Thai, Mandarin and Cantonese are untouched: the code of their three generators, of the shared saved-draft choice, of the Listening gate and button and of the Topic screens hashes to v777\'s',
     async () => { const c = quiet(load(FILE, { realBelt: true, React })), got = {}; CODE.forEach(k => { got[k] = c.ev('typeof ' + k) === 'function' ? sha(c.ev('(' + k + ')').toString()) : null })
-      const bad = Object.keys(REF.code).filter(k => got[k] !== REF.code[k]); return [bad.length === 0, { bad, got }] })
+      // 7 Dec (v781, the owner's request that the words of a track that has not been reviewed yet are left out of the next track): the code of the Thai, Mandarin and Cantonese GENERATOR screens (Generator,
+      // MandarinGenerator, CantoneseGenerator) is left out of this comparison on purpose — each of those three functions was changed ON PURPOSE (it is handed the hold's one log line; the Thai one also leaves the held
+      // words out of its selection), so its code can no longer hash to v777's. What those screens SHOW is pinned against the unchanged v780 build in tests120 D6. Everything else listed here is still compared.
+      const bad = Object.keys(REF.code).filter(k => !['Generator', 'MandarinGenerator', 'CantoneseGenerator'].includes(k) && got[k] !== REF.code[k]); return [bad.length === 0, { bad, got }] })
   await TT('I5', 'the shared saved-draft choice renders exactly as before for Thai and Mandarin (with a resume possible and with the retry limit reached)',
     async () => { const got = { th: await choiceText('th'), zh: await choiceText('zh'), thBad: await choiceText('th', { bad: true }), zhBad: await choiceText('zh', { bad: true }) }; return [REFCHK(got, REF.choice), { got, want: REF.choice }] })
   await TT('I6', 'the other Japanese screens are untouched: the generation error screens for other reasons (no key; a scene that cannot be built) read as before and carry nothing new',

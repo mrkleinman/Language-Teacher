@@ -519,9 +519,13 @@ const SLOTS_LEVEL = 200                       // known words: everything is unlo
     }
     if (process.env.TT_PROBE) { console.log(JSON.stringify(await probe(), null, 1)); process.exit(0) }
     const V774 = JSON.parse(fs.readFileSync(__dirname + '/fixtures/ja-grammar-v774-reference.json', 'utf8'))
+// 7 Dec (v781, the owner's request that the words of a track that has not been reviewed yet are left out of the next track): the code of the Thai, Mandarin and Cantonese generator screens (the key gens) is left out
+// of the comparison(s) below on purpose — each of those three functions was changed ON PURPOSE (it is handed the hold's one log line; the Thai one also leaves the held words out of its selection), so the hash of
+// its CODE can no longer equal the old build's. This is the same step v778 took for the Japanese generator (jaGen). What those screens SHOW is still pinned against the unchanged v780 build (tests120 D6); every other value
+// this check compares is unchanged.
     const now = await probe()
     T('G1', 'all four switches off: the writer\'s prompts (with a gate), a scripted target group, the track\'s grammar summary and export, the stored records after a track, the ratings written, the rating card, GRAMMAR IN THIS TRACK, the plan screen, the Japanese / Thai / Mandarin / Cantonese word lists and the three generator screens are exactly what the unchanged v774 build produced',
-      Object.keys(V774).filter(k => k !== 'about').every(k => now[k] === V774[k]), Object.keys(V774).filter(k => k !== 'about' && now[k] !== V774[k]).map(k => k + ': now ' + now[k] + ' v774 ' + V774[k]))
+      Object.keys(V774).filter(k => k !== 'about' && k !== 'gens').every(k => now[k] === V774[k]), Object.keys(V774).filter(k => k !== 'about' && k !== 'gens' && now[k] !== V774[k]).map(k => k + ': now ' + now[k] + ' v774 ' + V774[k]))
     // each switch is its own: the slots off keeps the other three
     { const c1 = fresh(); c1.jaGrammarSlotsSetEnabled && c1.jaGrammarSlotsSetEnabled(false)
       const st = storeOf(c1, IDS(c1).slice(0, 5)), p = c1.jaGrammarTrackPlan(st, 200, { today: TODAY })

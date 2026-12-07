@@ -526,10 +526,14 @@ const TARA = mkRecall('行ったら言ってね。', 'Tell me when you go.')
       return { plan: sha(ps.text), gens, group: sha(gp.system + '\n' + gp.user), recall: sha(rp.system + '\n' + rp.user), run: sha(R.grp.slots.map(s => s.pair.japanese).join('|') + '/' + R.grp.paidCalls + '/' + R.calls.length), summary: sha(JSON.stringify(fin.grammarInTrack)), exportText: sha(exp), due, stored: sha(JSON.stringify(Object.keys(st).sort())) }
     }
     if (process.env.TT_PROBE) { console.log(JSON.stringify(await probe(), null, 1)); process.exit(0) }
+// 7 Dec (v781, the owner's request that the words of a track that has not been reviewed yet are left out of the next track): the code of the Thai, Mandarin and Cantonese generator screens (the key gens) is left out
+// of the comparison(s) below on purpose — each of those three functions was changed ON PURPOSE (it is handed the hold's one log line; the Thai one also leaves the held words out of its selection), so the hash of
+// its CODE can no longer equal the old build's. This is the same step v778 took for the Japanese generator (jaGen). What those screens SHOW is still pinned against the unchanged v780 build (tests120 D6); every other value
+// this check compares is unchanged.
     const V773 = { plan: 'cdbffd9b0509d9fa', gens: 'd1f42a7582826659/96f46784417b0789/944745366a992693', group: '82396c1188b4a02d', recall: 'ed7a69ba464225b4', run: '8c40c4f24537ed29', summary: 'd00d840bdeb46b37', exportText: 'ccbbf305dbb0cd21', due: 'wa,ka', stored: '2269a76dcff8f5db' }
     const now = await probe()
     T('F1', 'all four switches off: the writer\'s prompts, a scripted target group (sentences, requests), the track\'s grammar summary and export, the due list, the stored records, the Japanese plan screen and the Thai / Mandarin / Cantonese generator screens are exactly what v773 produced',
-      Object.keys(V773).every(k => now[k] === V773[k]), { now, V773 })
+      Object.keys(V773).filter(k => k !== 'gens').every(k => now[k] === V773[k]), { now, V773 })
     const c = fresh(); const names = ['Gate', 'Stage', 'Known', 'Preview']
     T('F2', 'each switch has a named setter and a reader and is ON by default (jaGrammarGateSetEnabled · jaGrammarStageSetEnabled · jaGrammarKnownSetEnabled · jaGrammarPreviewSetEnabled)',
       names.every(nm => typeof c['jaGrammar' + nm + 'SetEnabled'] === 'function' && typeof c['jaGrammar' + nm + 'On'] === 'function' && c['jaGrammar' + nm + 'On']() === true))

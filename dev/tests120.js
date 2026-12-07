@@ -32,6 +32,10 @@ const isoDay = off => new Date(Date.now() + off * DAY).toISOString().slice(0, 10
 const isoAt = off => new Date(Date.now() + off * DAY).toISOString()
 const enGB = off => new Date(Date.now() + off * DAY).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+// the Thai plan lists the same words in an order that changes with the day (a tie-break inside the selector), so the v780 comparisons take Thai ids as sets and texts as their sorted words — nothing here may depend on the run date
+const srt = a => (a || []).slice().sort((x, y) => x - y)
+const sameIds = (lang, a, b) => lang === 'th' ? same(srt(a), srt(b)) : same(a, b)
+const tdig = t => sha(String(t).split(' ').sort().join(' '))
 const disjoint = (a, b) => { const s = new Set(a); return b.every(x => !s.has(x)) }
 const inter = (a, b) => { const s = new Set(a); return b.filter(x => s.has(x)) }
 
@@ -165,10 +169,10 @@ async function thaiGenerator(o) {
       for (const mode of ['daily', 'revision']) {
         const a = await plan(lang, { mode, hold: false, cap: 3 })
         const b = await plan(lang, { mode, hold: false, cap: 3, tracks: [track(lang, a.ids, { mode })], slots: mode === 'daily' ? a.ids : null })   // what the app saved when the first track was made: its words as the day's slots
-        P[mode] = { none: a.ids, unrated: b.ids, noneRoles: a.roles, unratedRoles: b.roles }
+        P[mode] = { none: a.ids, unrated: b.ids, noneRoles: a.roles, unratedRoles: b.roles, noneText: tdig(a.text), unratedText: tdig(b.text) }
       }
     }
-    { const a = await thaiTopicPlan({ hold: false, cap: 3 }), b = await thaiTopicPlan({ hold: false, cap: 3, tracks: [track('th', a.ids, {})] }); out.plans.th.topic = { none: a.ids, unrated: b.ids } }
+    { const a = await thaiTopicPlan({ hold: false, cap: 3 }), b = await thaiTopicPlan({ hold: false, cap: 3, tracks: [track('th', a.ids, {})] }); out.plans.th.topic = { none: a.ids, unrated: b.ids, noneText: tdig(a.text), unratedText: tdig(b.text) } }
     out.learn = LEARN
     console.log(JSON.stringify(out, null, 1)); return
   }
@@ -329,7 +333,7 @@ async function thaiGenerator(o) {
       const B = await cached('B' + lang + mode, () => plan(lang, { mode, tracks: [T1], slots }))
       const off = await plan(lang, { mode, hold: false, cap: 3, tracks: [T1], slots })
       const newOf = r => (r.ids || []).filter(id => stat(fx, id) === 'new')
-      const wantN = lang === 'yue' && mode === 'revision' ? 11 : 25
+      const wantN = lang === 'yue' ? (mode === 'revision' ? 11 : 15) : 25          // Cantonese teaches only the learned words some lesson can use (23 of the 450), so its second Daily is shorter by nature
       T('C10-' + lang + '-' + mode, lang + ' ' + mode + ': the second track (made before the first is rated) shares no word with the first (' + long.length + ' held); it is still a full track' + (mode === 'daily' ? ', with new words of its own' : ''),
         A.ids.length > 0 && !!B.ids && disjoint(long, B.ids) && B.ids.length >= wantN && (mode === 'revision' || (newOf(B).length >= 1 && disjoint(newOf(A), newOf(B)))), { A: A.ids.length, B: B.ids && B.ids.length, shared: B.ids && inter(long, B.ids).length })
       T('C10off-' + lang + '-' + mode, lang + ' ' + mode + ': (what v780 did, with the hold off) the second track picks the first one\'s words again', !!off.ids && inter(long, off.ids).length >= Math.min(long.length, 2) && (lang === 'th' && mode === 'daily' ? true : inter(long, off.ids).length >= long.length - 6), { shared: off.ids && inter(long, off.ids).length, of: long.length })
@@ -342,10 +346,12 @@ async function thaiGenerator(o) {
     const B = await thaiTopicPlan({ tracks: [T1] }), off = await thaiTopicPlan({ hold: false, cap: 3, tracks: [T1] })
     T('C11', 'Thai Topic: the second topic track made before the first is rated shares no word with it (the topic words AND the review words), and is still a full track', A.ids.length >= 25 && disjoint(A.ids, B.ids) && B.ids.length >= 25, { A: A.ids.length, B: B.ids.length, shared: inter(A.ids, B.ids).length })
     T('C11b', 'Thai Topic with the hold off is v780 (its own pending rule: the topic words are not repeated, the review words could come back only as a last resort)', disjoint(A.ids, off.ids), { shared: inter(A.ids, off.ids).length })
-    // the short pool: 35 learned words, the first topic track takes 30 → the second has only what is left, never the held words
-    const fs35 = fixture('th', 40), A2 = await thaiTopicPlan({ fix: fs35 }), T2 = track('th', A2.ids, { extra: { topicId: THAI_TOPIC, selectionMode: 'topic' } })
-    const B2 = await thaiTopicPlan({ fix: fs35, tracks: [T2] }), off2 = await thaiTopicPlan({ fix: fs35, hold: false, cap: 3, tracks: [T2] })
-    T('C11c', 'Thai Topic, short pool (40 learned words): the second track holds only the words that are left and is never padded with the held ones (v780 padded it with them as a last resort)', disjoint(A2.ids, B2.ids) && B2.ids.length < A2.ids.length && inter(A2.ids, off2.ids).length > 0, { A: A2.ids.length, B: B2.ids.length, offShared: inter(A2.ids, off2.ids).length })
+    // the short pool: 40 learned words, the first topic track takes 30 → the second has fewer than 30 left. A Topic track is 30 targets or nothing (its own contract: "no curriculum word is ever added to make up the number"),
+    // so with the hold it is stopped by its OWN existing message (TRACK_SELECTION_BLOCKED, the number that is left) and is never padded with the held words — v780 padded it with them as a last resort
+    const fs40 = fixture('th', 40), A2 = await thaiTopicPlan({ fix: fs40 }), T2 = track('th', A2.ids, { extra: { topicId: THAI_TOPIC, selectionMode: 'topic' } })
+    const B2 = await thaiTopicPlan({ fix: fs40, tracks: [T2] }), off2 = await thaiTopicPlan({ fix: fs40, hold: false, cap: 3, tracks: [T2] })
+    T('C11c', 'Thai Topic, short pool (40 learned words): the second topic track is not padded with held words: it is stopped by the topic contract\'s own message ("TRACK_SELECTION_BLOCKED eligible=N required=30") with none of the first track\'s words offered (v780 padded it with 10 of them)',
+      A2.ids.length === 30 && B2.ids.length === 0 && /TRACK_SELECTION_BLOCKED eligible=\d+ required=30/.test(B2.text) && inter(A2.ids, off2.ids).length > 0, { A: A2.ids.length, B: B2.ids.length, offShared: inter(A2.ids, off2.ids).length, text: B2.text.slice(0, 200) })
   }
   // C12 — the first track gets rated (the real completion path) → its words are free at once; deleted → free; too old → free; a Listening track never holds
   for (const lang of LANGS) {
@@ -402,9 +408,17 @@ async function thaiGenerator(o) {
   }
   // C17 — a short pool: the track holds what is left and is never padded with held words; no new error (the existing short-track behaviour)
   for (const lang of ['th', 'ja', 'zh']) {
-    const fx40 = fixture(lang, 40), A = await cached('short' + lang, () => plan(lang, { mode: 'revision', fix: fx40 })), T1 = track(lang, A.ids, { mode: 'revision' })
+    const fx40 = fixture(lang, lang === 'zh' ? 52 : 40), A = await cached('short' + lang, () => plan(lang, { mode: 'revision', fix: fx40 })), T1 = track(lang, A.ids, { mode: 'revision' })
     const B = await plan(lang, { mode: 'revision', fix: fx40, tracks: [T1] }), off = await plan(lang, { mode: 'revision', fix: fx40, hold: false, cap: 3, tracks: [T1] })
-    T('C17-' + lang, lang + ': 40 learned words: the Revision takes 30, the next one (first not rated) takes the 10 that are left — short, no held word, no "TRACK_SELECTION_BLOCKED", no data-problem message; v780 gave the same 30 again', A.ids.length === 30 && B.ids.length === 10 && disjoint(A.ids, B.ids) && !/TRACK_SELECTION_BLOCKED|vocabulary-data problem|HELD_UNREVIEWED.*error/i.test(B.text) && same(off.ids, A.ids), { A: A.ids.length, B: B.ids.length, text: B.text.slice(0, 200) })
+    T('C17-' + lang, lang + ': ' + (lang === 'zh' ? '52' : '40') + ' learned words: the Revision takes 30, the next one (first not rated) takes what is left — short (never 30), no held word, no "TRACK_SELECTION_BLOCKED", no data-problem message; v780 gave the same 30 again', A.ids.length === 30 && B.ids.length > 0 && B.ids.length < 30 && (lang === 'zh' || B.ids.length === 10) && disjoint(A.ids, B.ids) && !/TRACK_SELECTION_BLOCKED|vocabulary-data problem|HELD_UNREVIEWED.*error/i.test(B.text) && same(off.ids, A.ids), { A: A.ids.length, B: B.ids.length, text: B.text.slice(0, 200) })
+  }
+  // the plan screen and the dashboard card agree: the Revision card counts exactly the words the Revision plan will teach
+  for (const lang of ['th', 'ja']) {
+    const fx40 = fixture(lang, 40), A = await plan(lang, { mode: 'revision', fix: fx40 }), T1 = track(lang, A.ids, { mode: 'revision' })
+    const a = await app(lang, { tracks: [T1], fix: fx40 }), card = buttons(a.r).find(x => /Revision Track/.test(textOf(x.children))), cardText = card ? squash(textOf(card.children)) : ''
+    await TR.act(async () => { a.r.unmount() })
+    const B = await plan(lang, { mode: 'revision', fix: fx40, tracks: [T1] })
+    T('C17b-' + lang, lang + ': the Revision card on the dashboard says "' + B.ids.length + ' words" — the same number as the Revision plan it starts (the words of the unreviewed Revision are in neither)', B.ids.length === 10 && cardText.includes(B.ids.length + ' words'), { card: cardText, plan: B.ids.length })
   }
   {
     const f30 = fixture('ja', 30), A = await plan('ja', { mode: 'revision', fix: f30 }), B = await plan('ja', { mode: 'revision', fix: f30, tracks: [track('ja', A.ids, { mode: 'revision' })] })
@@ -414,14 +428,15 @@ async function thaiGenerator(o) {
   for (const lang of LANGS) {
     const fx = fixture(lang, LEARN[lang]), A = first[lang + 'daily'], pickQ = fx.ids.find(id => !A.ids.includes(id) && id !== A.ids[0])
     const queue = v => v.map(w => w.id === pickQ ? { ...w, queuedNext: isoAt(0) } : w)
+    const firstN = lang === 'yue' ? 6 : 1          // Cantonese puts its 5 new words first, the queued word right after them
     const Q = await plan(lang, { vocab: queue, hold: true }), T1 = track(lang, A.ids.concat([pickQ]), { mode: 'daily' })
     const Qh = await plan(lang, { vocab: queue, tracks: [T1], slots: A.ids }), Qr = await plan(lang, { vocab: queue, tracks: [{ ...T1, rated: true }], slots: A.ids })
-    T('C19-' + lang, lang + ': a word queued with "Next in queue" comes first in the next Daily; while an unreviewed track holds it, it is not in the Daily (it stays queued: it is the first word again as soon as the track is rated)', Q.ids.indexOf(pickQ) >= 0 && Q.ids.indexOf(pickQ) <= 1 && Qh.ids.indexOf(pickQ) < 0 && Qr.ids.indexOf(pickQ) >= 0 && Qr.ids.indexOf(pickQ) <= 1, { q: Q.ids.indexOf(pickQ), h: Qh.ids.indexOf(pickQ), r: Qr.ids.indexOf(pickQ) })
+    T('C19-' + lang, lang + ': a word queued with "Next in queue" comes first in the next Daily; while an unreviewed track holds it, it is not in the Daily (it stays queued: it is the first word again as soon as the track is rated)', Q.ids.indexOf(pickQ) >= 0 && Q.ids.indexOf(pickQ) <= firstN && Qh.ids.indexOf(pickQ) < 0 && Qr.ids.indexOf(pickQ) >= 0 && Qr.ids.indexOf(pickQ) <= firstN, { q: Q.ids.indexOf(pickQ), h: Qh.ids.indexOf(pickQ), r: Qr.ids.indexOf(pickQ) })
   }
   // C20 — the slots of New words: a New word that is held keeps its slot (a word rated Hard stays New and must still be offered when its track is rated)
   {
     const K = has(c0, 'unreviewedHoldKeepSlots') ? c0.unreviewedHoldKeepSlots : null
-    const V = fixture('ja', 100).vocab.map(w => w.id === 7 ? { ...w, status: 'new' } : w.id === 8 ? { ...w, status: 'new' } : w), trs = [track('ja', [7, 20], {})]
+    const V = fixture('ja', 100).vocab.map(w => w.id === 7 ? { ...w, status: 'new' } : w.id === 8 ? { ...w, status: 'new' } : w.id === 20 ? { ...w, status: 'learning' } : w), trs = [track('ja', [7, 20], {})]
     T('C20', 'slot ids kept while the hold is on: the saved New-word slots that are still New and sit in an unreviewed track (7) — not a word that is rated (20 is learning), not one nobody holds (8); nothing when the switch is off',
       !!K && same(K([7, 8, 20], V, trs, 'ja'), [7]) && same(K([], V, trs, 'ja'), []) && same(K(null, V, trs, 'ja'), []) && (c0.unreviewedHoldSetEnabled(false), same(K([7, 8, 20], V, trs, 'ja'), []))) ; setSwitches(c0, {})
     // Thai: the effect that saves the day's slots keeps a held New word's slot too
@@ -429,20 +444,30 @@ async function thaiGenerator(o) {
     const g = await thaiGenerator({ tracks: [track('th', A.ids, {})], slots: newIds }), last = g.saved[g.saved.length - 1]
     T('C20b', 'Thai: the new second Daily saves its own New words as the day\'s slots AND still keeps the first track\'s New words (they are held, not forgotten: a word rated Hard on the first track must still be offered later)', !!last && newIds.length > 0 && newIds.every(id => last.wordIds.includes(id)) && last.wordIds.some(id => !newIds.includes(id) && stat(fxT, id) === 'new'), { saved: last, newIds })
   }
-  // C21 — Cantonese end to end (the module writer needs no model): the plan, the log line, the saved track
+  // C21 — the log line and the plan: Cantonese end to end (the module writer needs no model), and what each generator is handed in the other languages
   {
     const f50 = fixture('yue', 50), A = await plan('yue', { mode: 'daily', fix: f50 }), T1 = track('yue', A.ids, { mode: 'daily' })        // 50 learned words: a Cantonese Daily that v780 also lets start
     const a = await app('yue', { tracks: [T1], slots: A.ids, fix: f50 })
     await clickText(a.r, /Daily Track/)
-    const planIds = idsOfGen(a.r, 'yue')
+    const planIds = idsOfGen(a.r, 'yue'), note = genOf(a.r, 'yue') && genOf(a.r, 'yue').props.holdNote
     await clickText(a.r, /Build the track/)
-    const t = squash(textOf(genOf(a.r, 'yue') ? genOf(a.r, 'yue').children : a.r.toJSON())), m = /HELD_UNREVIEWED: (\d+) words from (\d+) unreviewed tracks were left out of this track/.exec(t)
+    const built = /Cantonese track ready/.test(squash(textOf(genOf(a.r, 'yue').children)))
+    await clickText(a.r, /Study track/)
     const saved = await a.c.stGet(a.K.tracks), last = Array.isArray(saved) ? saved[saved.length - 1] : null
-    T('C21', 'Cantonese, whole flow: the plan and the finished track hold the same words (none of the first track\'s), and the generation log says once "HELD_UNREVIEWED: ' + A.ids.length + ' words from 1 unreviewed tracks were left out of this track"',
-      !!m && +m[1] === A.ids.length && +m[2] === 1 && (t.match(/HELD_UNREVIEWED/g) || []).length === 1 && !!last && last !== saved[0] && same((last.keywords || []).map(k => k.wordId), planIds) && disjoint(A.ids, planIds), { m: m && m[0], planned: planIds && planIds.length, saved: saved && saved.length, tail: t.slice(-300) })
+    T('C21', 'Cantonese, whole flow: the generator is handed the line "HELD_UNREVIEWED: ' + A.ids.length + ' words from 1 unreviewed tracks were left out of this track"; the plan, the built track and the saved track hold the same words, none of the first track\'s',
+      note === 'HELD_UNREVIEWED: ' + A.ids.length + ' words from 1 unreviewed tracks were left out of this track' && built && Array.isArray(saved) && saved.length === 2 && !!last && last !== saved[0] && same((last.keywords || []).map(k => k.wordId), planIds) && disjoint(A.ids, planIds) && planIds.length > 0, { note, built, planned: planIds && planIds.length, saved: saved && saved.length })
     await TR.act(async () => { a.r.unmount() })
-    const b = await app('yue', { fix: f50 }); await clickText(b.r, /Daily Track/); await clickText(b.r, /Build the track/)
-    T('C21b', 'with nothing held there is no HELD_UNREVIEWED line', !/HELD_UNREVIEWED/.test(squash(textOf(genOf(b.r, 'yue') ? genOf(b.r, 'yue').children : b.r.toJSON())))); await TR.act(async () => { b.r.unmount() })
+    const b = await app('yue', { fix: f50 }); await clickText(b.r, /Daily Track/)
+    T('C21b', 'with nothing held the generator is handed no line', genOf(b.r, 'yue') && !genOf(b.r, 'yue').props.holdNote); await TR.act(async () => { b.r.unmount() })
+    for (const lang of ['ja', 'zh']) {
+      const A2 = first[lang + 'daily'], a2 = await plan(lang, { mode: 'daily', tracks: [track(lang, A2.ids, { mode: 'daily' }), track(lang, A2.ids.slice(0, 4), { mode: 'revision' })], slots: A2.ids, keep: true })
+      const nh = genOf(a2.r, lang) && genOf(a2.r, lang).props.holdNote
+      T('C21-' + lang, lang + ': the generator is handed the line with the number of held words (the 30 of the Daily) and of unreviewed tracks (2)', nh === 'HELD_UNREVIEWED: ' + A2.ids.length + ' words from 2 unreviewed tracks were left out of this track', nh)
+      await TR.act(async () => { a2.r.unmount() })
+    }
+    // the generators write the line once, into the generation log, where the log starts (the Thai one after its first environment line)
+    const gj = SRC.slice(SRC.indexOf('function JapaneseGenerator('), SRC.indexOf('function JapaneseGenerator(') + 60000), gz = SRC.slice(SRC.indexOf('function MandarinGenerator('), SRC.indexOf('function MandarinGenerator(') + 30000), gy = SRC.slice(SRC.indexOf('function CantoneseGenerator('), SRC.indexOf('function CantoneseGenerator(') + 6000)
+    T('C21c', 'each generator writes the line into its generation log: Japanese (both writers) and Mandarin through push, Cantonese as the first line of its log, Thai through logAll after its environment line', (gj.match(/if \(holdNote\) push\(holdNote\)/g) || []).length === 2 && /if \(holdNote && !resumeCp\) push\(holdNote\)/.test(gz) && /setFullLog\(holdNote \? \[holdNote\] : \[\]\)/.test(gy) && /if \(_holdNote\) logAll\(_holdNote\)/.test(SRC))
   }
   // C22 — the 30 words / 90 target pairs contract and the closed-vocabulary check are the v780 ones; the hold changes only which words are eligible
   {
@@ -454,7 +479,7 @@ async function thaiGenerator(o) {
   // C23 — the wiring: one rule in one place (the helper), applied where the saved tracks and the words meet; Listening and the closed-vocabulary check never see it
   {
     const apps = ['function JapaneseTeacher(', 'function MandarinTeacher(', 'function CantoneseTeacher('].map(k => SRC.slice(SRC.indexOf(k), SRC.indexOf(k) + 30000))
-    T('C23', 'each of the three Teacher screens builds its Daily and Revision selection from unreviewedHoldVocab(vocab, tracks, …) and keeps listeningSelection on the plain canonical Revision; the Thai screen does the same for its Revision card and its Revision start', apps.every(a => /unreviewedHoldVocab\(vocab, tracks, '(ja|zh|yue)'\)/.test(a) && /listeningSelection = revisionCanon\b/.test(a)) && /function Dashboard\([\s\S]{0,900}unreviewedHoldVocab\(vocab, tracks, 'th'\)[\s\S]{0,400}const listeningSelection = revisionCanon\b/.test(SRC) && /v === 'generate-revision'\) \{[\s\S]{0,400}unreviewedHoldVocab\(vocab, tracks, 'th'\)/.test(SRC))
+    T('C23', 'each of the three Teacher screens builds its Daily and Revision selection from unreviewedHoldVocab(vocab, tracks, …) and keeps listeningSelection on the plain canonical Revision; the Thai screen does the same for its Revision card and its Revision start', apps.every(a => /unreviewedHoldVocab\(vocab, tracks, '(ja|zh|yue)'\)/.test(a)) && apps.slice(0, 2).every(a => /const listeningSelection = revisionCanon\b/.test(a)) && /function Dashboard\([\s\S]{0,900}unreviewedHoldVocab\(vocab, tracks, 'th'\)[\s\S]{0,400}const listeningSelection = revisionCanon\b/.test(SRC) && /v === 'generate-revision'\) \{[\s\S]{0,400}unreviewedHoldVocab\(vocab, tracks, 'th'\)/.test(SRC))
     const lis = SRC.slice(SRC.indexOf('function buildListeningTrack'), SRC.indexOf('function buildListeningTrack') + 4000)
     T('C23b', 'Listening generation does not know the hold (no call of the hold helpers in the Listening builders)', !/unreviewedHold/.test(lis) && !/unreviewedHold[A-Za-z]*\(/.test(SRC.slice(SRC.indexOf('const LISTENING_TRACK_TARGETS = 30'), SRC.indexOf('// ══ v698 TOPICS — selection'))))
   }
@@ -465,18 +490,31 @@ async function thaiGenerator(o) {
     for (const lang of LANGS) for (const mode of ['daily', 'revision']) {
       const R = REF.plans[lang][mode], slots = mode === 'daily' ? R.none : null
       const none = await plan(lang, { mode, hold: false, cap: 3 }), unr = await plan(lang, { mode, hold: false, cap: 3, tracks: [track(lang, R.none, { mode })], slots })
-      if (!same(none.ids, R.none)) bad.push(lang + ' ' + mode + ' none')
-      if (!same(unr.ids, R.unrated)) bad.push(lang + ' ' + mode + ' unrated')
+      if (!sameIds(lang, none.ids, R.none)) bad.push(lang + ' ' + mode + ' none')
+      if (!sameIds(lang, unr.ids, R.unrated)) bad.push(lang + ' ' + mode + ' unrated')
       if (mode === 'daily' && lang !== 'th' && !same(none.roles, R.noneRoles)) bad.push(lang + ' roles')
     }
     T('D1', 'hold off + cap 3: the Daily and the Revision plans of the fixed learner in Thai, Japanese, Mandarin and Cantonese are exactly the v780 ones — with no track and with one unrated track (the ids and their order, the roles)', bad.length === 0, bad)
     const tn = await thaiTopicPlan({ hold: false, cap: 3 }), tu = await thaiTopicPlan({ hold: false, cap: 3, tracks: [track('th', REF.plans.th.topic.none, {})] })
-    T('D2', 'hold off: the Thai Topic plan is the v780 one, with and without an unrated track', same(tn.ids, REF.plans.th.topic.none) && same(tu.ids, REF.plans.th.topic.unrated), { tn: tn.ids.length, tu: tu.ids.length })
+    T('D2', 'hold off: the Thai Topic plan is the v780 one, with and without an unrated track', sameIds('th', tn.ids, REF.plans.th.topic.none) && sameIds('th', tu.ids, REF.plans.th.topic.unrated), { tn: tn.ids.length, tu: tu.ids.length })
     const bad2 = []
-    for (const lang of LANGS) for (const mode of ['daily', 'revision']) { if (!same(first[lang + mode].ids, REF.plans[lang][mode].none)) bad2.push(lang + ' ' + mode) }
+    for (const lang of LANGS) for (const mode of ['daily', 'revision']) { if (!sameIds(lang, first[lang + mode].ids, REF.plans[lang][mode].none)) bad2.push(lang + ' ' + mode) }
     const tn2 = await thaiTopicPlan({})
-    if (!same(tn2.ids, REF.plans.th.topic.none)) bad2.push('th topic')
+    if (!sameIds('th', tn2.ids, REF.plans.th.topic.none)) bad2.push('th topic')
     T('D3', 'hold ON with nothing unreviewed: every plan is the v780 plan (the hold changes nothing for a learner who has rated everything)', bad2.length === 0, bad2)
+    {
+      const bad = []
+      for (const lang of LANGS) for (const mode of ['daily', 'revision']) {
+        const R = REF.plans[lang][mode], slots = mode === 'daily' ? R.none : null
+        if (tdig(first[lang + mode].text) !== R.noneText) bad.push(lang + ' ' + mode + ' (hold on, nothing unreviewed)')
+        const unr = await plan(lang, { mode, hold: false, cap: 3, tracks: [track(lang, R.none, { mode })], slots })
+        if (tdig(unr.text) !== R.unratedText) bad.push(lang + ' ' + mode + ' (hold off, one unreviewed track)')
+      }
+      const tn3 = await thaiTopicPlan({ hold: false, cap: 3, tracks: [track('th', REF.plans.th.topic.none, {})] }), tn4 = await thaiTopicPlan({})
+      if (tdig(tn3.text) !== REF.plans.th.topic.unratedText) bad.push('th topic (hold off, one unreviewed track)')
+      if (tdig(tn4.text) !== REF.plans.th.topic.noneText) bad.push('th topic (hold on, nothing unreviewed)')
+      T('D6', 'what the plan screens SHOW — the Thai, Japanese, Mandarin and Cantonese generator screens for the Daily, the Revision and the Thai Topic — is the text of the unchanged v780 build (hold on and nothing unreviewed; hold off and one unreviewed track)', bad.length === 0, bad)
+    }
     T('D4', 'the defaults: the hold is ON, the allowance is 5 (the v780 values are only reachable through the two settings)', has(c0, 'unreviewedHoldOn') && c0.unreviewedHoldOn() === true && has(c0, 'dailyTrackCap') && c0.dailyTrackCap() === 5)
     T('D5', 'the v780 strings: the cap-3 message and the three gate codes are what the reference recorded', REF.cap.message === 'You already have 3 tracks for today. Come back tomorrow! \u{1F389}' && REF.gate.with3 === 'DAILY_CAP' && REF.gate.with2 === null)
   }

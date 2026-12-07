@@ -9624,7 +9624,7 @@ function yueDailyTargets(raw, vocab) {
       const haveNew = kept.filter(isNewW).length
       if (haveNew < NN && deferred.some(d => !d.replacedBy)) {        // only when a word was dropped with no substitute (a swap that found one keeps the planned count)
         const taken = new Set(kept.map(w => w.id))
-        const unseen = pool.filter(w => w.status === 'new' && (w.repCount || 0) === 0 && !w.lastSeen && !taken.has(w.id) && yueTargetHasModule(w))
+        const unseen = pool.filter(w => w.status === 'new' && (w.repCount || 0) === 0 && !w.lastSeen && !taken.has(w.id) && !w._heldUnreviewed && yueTargetHasModule(w))
         const fresh = unseen.slice(0, NN - haveNew).map(w => ({ ...w, selectionRole: 'new', originalSrsStatus: w.status }))
         const reviewKept = kept.filter(w => !isNewW(w)), newKept = kept.filter(isNewW)
         const g2 = yueGateTargets(newKept.concat(fresh), vocab, pool)
@@ -9647,10 +9647,11 @@ function cantoneseSelectTargets(vocab, savedSlots) {
   // already met it (a hard-rated word holds its place) or it is still among the next unseen words of the CURRENT order. Otherwise the stale slots filled the Daily with words that
   // no lesson can teach yet, and the day came out empty ("No lesson fits yet").
   const NN = newWordsPerTrack('yue', 'daily', vocab)
-  const unseenFirst = new Set(vocab.filter(w => w.status === 'new' && (w.repCount || 0) === 0 && !w.lastSeen && yueTargetHasModule(w)).sort(byOrder).slice(0, NN).map(w => w.id))
-  const carried = (savedSlots || []).map(id => vocab.find(w => w.id === id)).filter(w => w && w.status === 'new' && yueTargetHasModule(w) && (unseenFirst.has(w.id) || (w.repCount || 0) > 0 || w.lastSeen))
+  // v781: a held word (a track that is still unrated) is neither carried, nor one of the "next unseen" words, nor drawn from the pool: its slot stays saved, the next unseen word takes the place
+  const unseenFirst = new Set(vocab.filter(w => w.status === 'new' && !w._heldUnreviewed && (w.repCount || 0) === 0 && !w.lastSeen && yueTargetHasModule(w)).sort(byOrder).slice(0, NN).map(w => w.id))
+  const carried = (savedSlots || []).map(id => vocab.find(w => w.id === id)).filter(w => w && w.status === 'new' && !w._heldUnreviewed && yueTargetHasModule(w) && (unseenFirst.has(w.id) || (w.repCount || 0) > 0 || w.lastSeen))
   const heldIds = new Set(carried.map(w => w.id))
-  const pool = vocab.filter(w => w.status === 'new' && !heldIds.has(w.id) && (w.repCount || 0) === 0 && !w.lastSeen && yueTargetHasModule(w)).sort(byOrder)
+  const pool = vocab.filter(w => w.status === 'new' && !heldIds.has(w.id) && !w._heldUnreviewed && (w.repCount || 0) === 0 && !w.lastSeen && yueTargetHasModule(w)).sort(byOrder)
   const N = newWordsPerTrack('yue', 'daily', vocab)
   const kept = carried.sort(byOrder).slice(0, N)
   return [...kept, ...pool.slice(0, Math.max(0, N - kept.length))]
@@ -10618,7 +10619,7 @@ function gateTargetsByFeasibility(targets, pool, isTeachable, isNew) {
   for (const t of (targets || [])) {
     if (isTeachable(t)) { out.push(t); continue }
     const want = isNew(t)
-    const sub = (pool || []).find(w => !used.has(w.id) && isNew(w) === want && isTeachable(w))
+    const sub = (pool || []).find(w => !used.has(w.id) && !(w && w._heldUnreviewed) && isNew(w) === want && isTeachable(w))     // v781: never a word of a track that is still unrated
     deferred.push({ target: t, replacedBy: sub || null })
     // 17 Nov: the replacement takes the ROLE of the word it replaces. A plain word from the pool has no role, so the plan counted a replacement NEW word as a review word ("3 NEW" with
     // two words rated "didn't appear", then 5 once generation started and read the words themselves): the replacement is a NEW target exactly when the deferred one was.
@@ -11452,9 +11453,9 @@ async function generateMandarinTrack(targets, vocab, apiKey, model, onProgress, 
 // §13/§39 — three new targets by explicit unlockOrder; a Hard word keeps its slot.
 function mandarinSelectTargets(vocab, savedSlots) {
   const byOrder = (a, b) => (a.unlockOrder || a.id) - (b.unlockOrder || b.id)
-  const carried = (savedSlots || []).map(id => vocab.find(w => w.id === id)).filter(w => w && w.status === 'new')
+  const carried = (savedSlots || []).map(id => vocab.find(w => w.id === id)).filter(w => w && w.status === 'new' && !w._heldUnreviewed)       // v781: a held word (track still unrated) is not offered again; its slot stays saved
   const heldIds = new Set(carried.map(w => w.id))
-  const pool = vocab.filter(w => w.status === 'new' && !heldIds.has(w.id) && (w.repCount || 0) === 0 && !w.lastSeen).sort(byOrder)
+  const pool = vocab.filter(w => w.status === 'new' && !heldIds.has(w.id) && !w._heldUnreviewed && (w.repCount || 0) === 0 && !w.lastSeen).sort(byOrder)
   // v671 §B4 — the ONE configured Mandarin Daily NEW count (5 at Mukyu), not a hardcoded 3; carried slots never exceed it
   const N = newWordsPerTrack('zh', 'daily', vocab)
   const kept = carried.sort(byOrder).slice(0, N)
@@ -18464,7 +18465,10 @@ function BeltRankCard({ vocab, onNav, langName }) {
 function Dashboard({ vocab, tracks, onNav, onOpenTrack, onDeleteTrack, onOpenConvo, onGenerateConvo }) {
   // v659 §1 — ONE canonical Revision selection feeds both the Revision and the Listening button
   const revisionCanon = useMemo(() => selectRevisionTargets('th', vocab), [vocab])
-  const revisionSelection = revisionCanon.selection
+  // v781 — the Revision card shows what the next Revision would teach: the words of a track that is still unrated are left out (the Listening button keeps the plain canonical selection)
+  const heldVocab = useMemo(() => unreviewedHoldVocab(vocab, tracks, 'th'), [vocab, tracks])
+  const revisionHeld = useMemo(() => heldVocab === vocab ? revisionCanon : selectRevisionTargets('th', heldVocab), [heldVocab, vocab, revisionCanon])
+  const revisionSelection = revisionHeld.selection
   const listeningSelection = revisionCanon
   const [convoLoadingId, setConvoLoadingId] = useState(null)
   const [convoProgress, setConvoProgress] = useState(0)
@@ -36636,6 +36640,7 @@ const TRACK_ADAPTERS = {
 // words that exist; the contract is blocked only when there is nothing to practise at all.
 function jazhTargetEligible(w, lang) {
   if (!w || w.id == null || w.duplicateOf || w.status === 'locked') return false
+  if (w._heldUnreviewed) return false          // v781: a word of a track that is still unrated is not eligible (new words, review words, queued words, backfill alike); see unreviewedHoldVocab
   const s = lang === 'ja' ? w.japanese : w.chinese
   if (!(s && String(s).trim() && (w.english || '').trim())) return false
   // v654 §4 — the same activity preflight as Thai (metadata + corroborated evidence), before generation
@@ -36711,7 +36716,8 @@ function jazhStartGate(o) {
   let blocked = null
   try {
     const mode = opts.trackMode === 'revision' || opts.trackMode === 'srs' ? 'revision' : 'daily'
-    const r = enforceTrackTargetContract({ targets }, { lang, vocab: opts.vocab || [], mode })
+    // v781: the contract's backfill must not take a word of a track that is still unrated either (the list is marked already when the screen hands it over; marking again changes nothing)
+    const r = enforceTrackTargetContract({ targets }, { lang, vocab: unreviewedHoldVocab(opts.vocab || [], opts.tracks, lang), mode })
     blocked = r.blocked
     // 17 Nov: a short list is a normal lesson (a track holds min(30, the words that exist): the review words that exist plus the belt's new-word quota, a Revision the
     // learned words). What is still a data problem: no target at all, or a short list although the bank could fill all 30 (a selection that lost words)
@@ -36722,6 +36728,97 @@ function jazhStartGate(o) {
   if (blocked) return { code: 'TRACK_SELECTION_BLOCKED', blocked, message: 'TRACK_SELECTION_BLOCKED eligible=' + blocked.eligible + ' required=' + blocked.required +
     '\n\n' + blocked.reason + (blocked.eligible === 0 ? '. There is nothing to practise yet — no track was started.' : '. This is a vocabulary-data problem, not a normal short lesson — no track was started.') }
   return null
+}
+// ══ v781 — THE WORDS OF A TRACK THAT HAS NOT BEEN REVIEWED YET ARE HELD ═════════════════════════════════════════════════════════════════════════════
+// The owner (7 Dec): "if a track has not been reviewed and another track is being generated, do not generate the words from the already generated but unreviewed track."
+// A word's progress changes only when its lesson is RATED (the Player's completion hands the ratings to the app, which writes them and sets track.rated), so a second Daily or Revision made before that
+// picked the first one's words again. REVIEWED = track.rated. An UNREVIEWED track (a Daily, a Revision or a Topic track — never a Listening track) made within UNREVIEWED_HOLD_DAYS days HOLDS the word ids
+// of its keywords (and of its opening / closing words, which are rated with it) until it is rated or deleted; an older one is an abandoned track and holds nothing. The held words are not eligible as
+// targets of the next Daily / Revision / Topic track — new words and review words alike — so the next eligible words are taken instead; a short pool gives a short track, never padded with held words.
+// Not applied to a resumed draft (its selection is fixed), to a custom list (customTargets), nor to Listening. A word queued with "Next in queue" stays queued and is chosen once the hold ends.
+// Shape: unreviewedHoldVocab(vocab, tracks, lang) marks the held words (_heldUnreviewed) in a copy of the list the SELECTORS read; every other reader of the vocabulary (teachability, the closed-vocabulary
+// check, the inventory) still sees every word with every field. One switch: unreviewedHoldSetEnabled (on). Off = v780.
+const UNREVIEWED_HOLD_DAYS = 7
+const UNREVIEWED_HOLD = { on: true }
+function unreviewedHoldSetEnabled(on) { UNREVIEWED_HOLD.on = !!on }
+function unreviewedHoldOn() { return UNREVIEWED_HOLD.on === true }
+function isHeldUnreviewed(w) { return !!(w && w._heldUnreviewed) }
+// a word id as a number, or null (an id that cannot be read is ignored, never an error)
+function _holdId(x) { return typeof x === 'number' && Number.isFinite(x) ? x : (typeof x === 'string' && /^\d+$/.test(x.trim()) ? Number(x) : null) }
+// the word ids a saved track stands for: its keywords (and its framing words); if the keyword list has no readable id, the selected target ids
+function unreviewedTrackWordIds(t) {
+  const out = [], add = x => { const id = _holdId(x); if (id != null) out.push(id) }
+  try {
+    if (t && Array.isArray(t.keywords)) t.keywords.forEach(k => { if (k && typeof k === 'object') add(k.wordId) })
+    if (!out.length && t && Array.isArray(t.selectedTargetIds)) t.selectedTargetIds.forEach(add)
+    if (t && Array.isArray(t.framingWords)) t.framingWords.forEach(k => { if (k && typeof k === 'object') add(k.wordId) })
+  } catch (e) {}
+  return out
+}
+// does this track hold its words now? unreviewed (not rated), not Listening, made within the window; a track whose date cannot be read never holds
+function unreviewedTrackHolds(t, now, days) {
+  if (!t || typeof t !== 'object' || t.rated || t.trackType === 'listening') return false
+  let at = typeof t.createdAt === 'number' ? t.createdAt : Date.parse(t.createdAt)
+  if (!Number.isFinite(at)) at = Date.parse(t.date)
+  return Number.isFinite(at) && now - at <= days * 86400000
+}
+// { ids: Set of held word ids, tracks: [{ index, ids }] (the tracks that hold something), trackCount, lang } — o: { lang, now (ms or Date), days }; never throws
+function unreviewedHoldInfo(tracks, o) {
+  const opts = o || {}, lang = opts.lang || null
+  const now = opts.now instanceof Date ? opts.now.getTime() : (opts.now != null && Number.isFinite(+opts.now) ? +opts.now : Date.now())
+  const days = opts.days != null && Number.isFinite(+opts.days) ? +opts.days : UNREVIEWED_HOLD_DAYS
+  const ids = new Set(), held = []
+  if (Array.isArray(tracks)) tracks.forEach((t, index) => {
+    try {
+      if (!unreviewedTrackHolds(t, now, days)) return
+      const list = unreviewedTrackWordIds(t)
+      if (!list.length) return
+      list.forEach(id => { ids.add(id); if (lang === 'th') ids.add(thaiCanonicalId(id)) })     // Thai: a track made before an alias was folded in holds the canonical word too
+      held.push({ index, ids: list })
+    } catch (e) {}
+  })
+  return { ids, tracks: held, trackCount: held.length, lang }
+}
+function unreviewedHeldWordIds(tracks, o) { return unreviewedHoldInfo(tracks, o).ids }
+// the list the selectors read: the held words are marked; when nothing is held (or the switch is off) it is the very same list. The hold's numbers travel with it (list._holdInfo) for the log line.
+function unreviewedHoldVocab(vocab, tracks, lang, o) {
+  if (!UNREVIEWED_HOLD.on || !Array.isArray(vocab) || !vocab.length) return vocab
+  const info = unreviewedHoldInfo(tracks, { ...(o || {}), lang })
+  if (!info.ids.size) return vocab
+  const out = vocab.map(w => w && info.ids.has(w.id) ? { ...w, _heldUnreviewed: true } : w)
+  try { Object.defineProperty(out, '_holdInfo', { value: info, enumerable: false }) } catch (e) {}
+  return out
+}
+// N and M of the log line: the held words that exist in this language's list, and the tracks that hold at least one of them
+function unreviewedHoldCounts(info, vocab) {
+  const have = new Set((vocab || []).map(w => w && w.id)), words = new Set(); let m = 0
+  const th = info && info.lang === 'th', known = id => have.has(id) || (th && have.has(thaiCanonicalId(id)))
+  ;((info && info.tracks) || []).forEach(t => { const mine = t.ids.filter(known); if (mine.length) { m++; mine.forEach(id => words.add(have.has(id) ? id : thaiCanonicalId(id))) } })
+  return { words: words.size, tracks: m }
+}
+function unreviewedHoldLine(k) { return k && k.words > 0 ? 'HELD_UNREVIEWED: ' + k.words + ' words from ' + k.tracks + ' unreviewed tracks were left out of this track' : null }
+// the log line for a list the selectors read (null when nothing in it is held)
+function unreviewedHoldNote(vocab) { return vocab && vocab._holdInfo ? unreviewedHoldLine(unreviewedHoldCounts(vocab._holdInfo, vocab)) : null }
+// A word of the day's New-word slots that is held stays in the slots (it is still New: a word rated Hard on its track stays New and must still be offered when that track is rated). Returns the saved slot
+// ids that must stay saved while the hold is on: still New, held by an unreviewed track. Nothing when the switch is off.
+function unreviewedHoldKeepSlots(slotIds, vocab, tracks, lang, o) {
+  if (!UNREVIEWED_HOLD.on || !Array.isArray(slotIds) || !slotIds.length) return []
+  const held = unreviewedHeldWordIds(tracks, { ...(o || {}), lang })
+  if (!held.size) return []
+  const status = new Map((vocab || []).map(w => [w && w.id, w && w.status])), seen = new Set()
+  return slotIds.filter(id => { if (!held.has(id) || status.get(id) !== 'new' || seen.has(id)) return false; seen.add(id); return true })
+}
+// The slots a Daily / a rated Daily saves while something is held: what v780 saved (`base`), plus the saved slots that stay held, plus (at rating) the rated track's own words that are still New (a word
+// rated Hard stays New and keeps its slot — the plan no longer lists it while the hold lasted, so it must be put back here). With nothing held this is `base`, exactly v780.
+function unreviewedHoldSlotIds(base, o) {
+  const b = base || []
+  if (!UNREVIEWED_HOLD.on || !o) return b
+  const done = o.done || null, same = t => t === done || (done && t && t.createdAt && t.createdAt === done.createdAt)
+  if (!unreviewedHeldWordIds(o.tracks, { lang: o.lang }).size) return b
+  const rest = (o.tracks || []).filter(t => !same(t)), status = new Map((o.vocab || []).map(w => [w && w.id, w && w.status])), out = [], seen = new Set()
+  const own = done ? unreviewedTrackWordIds(done).filter(id => status.get(id) === 'new') : []
+  b.concat(own, unreviewedHoldKeepSlots(o.slots, o.vocab, rest, o.lang)).forEach(id => { if (!seen.has(id)) { seen.add(id); out.push(id) } })
+  return out
 }
 // A due greeting / parting word from the bank that the track's opening or closing line happens to be: it is rated with the
 // rest (Thai: the opening / closing words are rated too — Player reads track.keywords + track.framingWords). Only a word the
@@ -36734,7 +36831,7 @@ function jazhFramingKeywords(lang, vocab, pairs, targetIds, today) {
     const line = (pairs || []).find(p => p && p._framing && p._target === kind && p.speaker === 'A') || (pairs || []).find(p => p && p._framing && p._kind === kind && p.speaker === 'A')
     const text = line ? String(lang === 'ja' ? (line.japanese || line.thai) : (line.chinese || line.thai) || '').replace(/[\s　、。，！？!?.,]/g, '') : ''
     if (!text) return
-    const w = (vocab || []).find(x => x && surf(x) === text && !x.duplicateOf && x.status !== 'locked' && !ownTargets.has(x.id) && !used.has(x.id) && hasBeenIntroduced(x) && isDueNow(x, today))
+    const w = (vocab || []).find(x => x && surf(x) === text && !x.duplicateOf && x.status !== 'locked' && !ownTargets.has(x.id) && !used.has(x.id) && hasBeenIntroduced(x) && isDueNow(x, today) && !x._heldUnreviewed)     // v781: not a word of a track that is still unrated
     if (!w) return
     used.add(w.id)
     out.push(lang === 'ja'
@@ -46529,20 +46626,22 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
   const [thUseGen2, setThUseGen2] = useState(false)          // v680 — label of the Generate button only; build() reads the stored setting
   const phoneticsRef = useRef({})
   const { targets: _rawTargets, anchors: _rawAnchors, shortfall: _selShortfall, lockedByUnratedTracks: _lockedByUnrated,
-          reserve: _reserve, skippedCandidates: _skippedCandidates, candidateStats: _candidateStats, contract: _contract, selectionBackfills: _selBackfills, canon: _revCanon, framing: _framingPick } = useMemo(() => {
+          reserve: _reserve, skippedCandidates: _skippedCandidates, candidateStats: _candidateStats, contract: _contract, selectionBackfills: _selBackfills, canon: _revCanon, framing: _framingPick, holdNote: _holdNote } = useMemo(() => {
     // If resuming from a draft, use the remaining targets from the draft
     if (resumeDraft && resumeDraft.targetsRemaining && resumeDraft.targetsRemaining.length > 0) {
       return { targets: resumeDraft.targetsRemaining, anchors: resumeDraft.anchors || [] }
     }
     if (topic) {
       // v698 — topic words (up to 5, priority order, not yet introduced anywhere) + the global revision queue; no curriculum new words
+      // v781 — the words of an unreviewed track (made within the hold window; Daily, Revision or Topic) are not eligible at all: not the topic words, not the review words (v780 let a queued word come back "as a last resort")
+      const _vhT = unreviewedHoldVocab(vocab, tracks, 'th'), _holdT = unreviewedHoldOn() ? unreviewedHeldWordIds(tracks, { lang: 'th' }) : null       // switch on: the window decides (an old unrated track holds nothing); off: v780's own pending rule
       const pendingT = (tracks || []).filter(t => !t.rated && !isListeningTrack(t))
-      const usedT = new Set(pendingT.flatMap(t => (t.keywords || []).concat(t.framingWords || []).map(k => k.wordId).filter(Boolean)))
-      const ts = selectThaiTopicTargets(vocab, topic.id, { pendingWordIds: usedT })
+      const usedT = _holdT || new Set(pendingT.flatMap(t => (t.keywords || []).concat(t.framingWords || []).map(k => k.wordId).filter(Boolean)))
+      const ts = selectThaiTopicTargets(_vhT, topic.id, { pendingWordIds: usedT })
       const tsIds = new Set(ts.targetIds)
       const anchT = vocab.filter(w => (w.status === 'known' || w.status === 'learning') && !tsIds.has(w.id))
         .sort((a, b) => (!a.lastSeen ? -1 : !b.lastSeen ? 1 : a.lastSeen.localeCompare(b.lastSeen))).slice(0, 25)
-      return { targets: ts.raw, anchors: anchT, contract: true, reserve: ts.reserve, selectionBackfills: ts.selectionBackfills,
+      return { targets: ts.raw, anchors: anchT, contract: true, reserve: ts.reserve, selectionBackfills: ts.selectionBackfills, holdNote: unreviewedHoldNote(_vhT),
         skippedCandidates: ts.skippedCandidates, candidateStats: ts.candidateStats, canon: ts, lockedByUnratedTracks: usedT.size }
     }
     if (customTargets && customTargets.length) {
@@ -46554,18 +46653,23 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
       // eligibility-filtered order beyond the selection (used only for backfill).
       if (mode === 'revision') {
         // v659 §1 — the canonical Revision selector decides the 30 (the same call the Listening Track makes)
-        const cs = selectRevisionTargets('th', vocab)
+        // v781 — the words of an unreviewed track are not eligible (the Revision is not a custom list: the customTargets here only say "a Revision"; the selection is made again below)
+        const _vhR = unreviewedHoldVocab(vocab, tracks, 'th')
+        const cs = selectRevisionTargets('th', _vhR)
         const csIds = new Set(cs.raw.map(w => w.id))
         const anchR = vocab.filter(w => (w.status === 'known' || w.status === 'learning') && !csIds.has(w.id))
           .sort((a, b) => (!a.lastSeen ? -1 : !b.lastSeen ? 1 : a.lastSeen.localeCompare(b.lastSeen))).slice(0, 25)
         return { targets: cs.raw, anchors: anchR, contract: true, reserve: cs.reserve, selectionBackfills: cs.selectionBackfills,
-          skippedCandidates: cs.skippedCandidates, candidateStats: cs.candidateStats, canon: cs }
+          skippedCandidates: cs.skippedCandidates, candidateStats: cs.candidateStats, canon: cs, holdNote: unreviewedHoldNote(_vhR) }
       }
       return { targets: customTargets, anchors: anch }
     }
     // Exclude words already queued in any unplayed track (not just today's)
+    // v781 — with the hold on, the words to leave out are those of the UNREVIEWED tracks of the last UNREVIEWED_HOLD_DAYS days (Daily, Revision, Topic; never Listening), new-word slots included (v780 let the day's
+    // slot words through so they came back in every Daily until rated; now the next unseen words take their place); with it off, exactly v780: every unrated track, whatever its age, slot words excepted
+    const _holdD = unreviewedHoldOn() ? unreviewedHeldWordIds(tracks, { lang: 'th' }) : null
     const pendingTracks = (tracks || []).filter(t => !t.rated && !isListeningTrack(t))   // v658: a Listening Track queues no words
-    const usedWordIds = new Set(pendingTracks.flatMap(t => (t.keywords || []).concat(t.framingWords || []).map(k => k.wordId).filter(Boolean)))
+    const usedWordIds = _holdD || new Set(pendingTracks.flatMap(t => (t.keywords || []).concat(t.framingWords || []).map(k => k.wordId).filter(Boolean)))
 
     // ── New-word slots ────────────────────────────────────────────────────────
     // Belt-scaled new-word slots are carried across tracks. A slot is only released when its
@@ -46580,14 +46684,15 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
     // fillers (imported as 'hard', already seen) are a fallback and must give up
     // their slot as soon as real new words are available, or a stale pre-unlock
     // save would freeze the slots forever.
+    const _notHold = w => !(_holdD && _holdD.has(w.id))      // v781: a word of an unreviewed track is not a slot word either (its slot stays saved, see the effect below)
     const carried = (dailyNewWords?.wordIds || [])
       .map(id => vocab.find(w => w.id === id))
-      .filter(w => w && w.status === 'new' && isUsableWord(w) && isEligibleNewTarget(w, thaiInvalidLexicalIds()))
+      .filter(w => w && w.status === 'new' && isUsableWord(w) && isEligibleNewTarget(w, thaiInvalidLexicalIds()) && _notHold(w))
     const heldUnseen = carried.filter(isUnseen)
     const heldRelearn = carried.filter(w => !isUnseen(w))
 
     const carriedIds = new Set(carried.map(w => w.id))
-    const pool = vocab.filter(w => w.status === 'new' && !carriedIds.has(w.id) && isUsableWord(w) && isEligibleNewTarget(w, thaiInvalidLexicalIds()))
+    const pool = vocab.filter(w => w.status === 'new' && !carriedIds.has(w.id) && isUsableWord(w) && isEligibleNewTarget(w, thaiInvalidLexicalIds()) && _notHold(w))
     const freshUnseen = pool.filter(isUnseen).sort(byUtility)
     const freshRelearn = pool.filter(w => !isUnseen(w)).sort(byUtility)
 
@@ -46597,8 +46702,8 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
     const slotIdSet = new Set(slotWords.map(w => w.id))
 
     // Slot words bypass the pending-track exclusion so they persist across same-day tracks
-    const filteredVocab = vocab.filter(w => !usedWordIds.has(w.id) || slotIdSet.has(w.id))
-    return { ...pickWords(filteredVocab, mode, slotWords, { rankVocab: vocab }), lockedByUnratedTracks: usedWordIds.size, contract: true }
+    const filteredVocab = vocab.filter(w => !usedWordIds.has(w.id) || (!_holdD && slotIdSet.has(w.id)))
+    return { ...pickWords(filteredVocab, mode, slotWords, { rankVocab: vocab }), lockedByUnratedTracks: usedWordIds.size, contract: true, holdNote: _holdD ? unreviewedHoldLine(unreviewedHoldCounts(unreviewedHoldInfo(tracks, { lang: 'th' }), vocab)) : null }
   }, [vocab, mode, customTargets, tracks, dailyNewWords, topic])
   // Every Thai target — Daily and Revision alike — passes through the shared canonical
   // resolver BEFORE any prompt is built: learner state from saved vocab, lexical
@@ -46621,6 +46726,8 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
     return { targets: f.targets, anchors: a.anchors, skipped: [], backfills: (_selBackfills || []).concat(f.backfills), blocked: f.blocked, selectedTargetIds: f.selectedTargetIds, short: !!f.short }
   }, [_rawTargets, _rawAnchors, _reserve, _contract, mode, _selBackfills, _revCanon, vocab])
   const { targets, anchors, skipped: _skippedTargets } = _selection
+  // v781 — what the generation-time repairs read (a bounded target substitution, the new generator's replacements): the same list with the words of an unreviewed track marked, so a repair never takes one
+  const _vocabHold = useMemo(() => unreviewedHoldVocab(vocab, tracks, 'th'), [vocab, tracks])
   // v642: one named-count record for this lesson (log, UI, track, export)
   const targetCounts = useMemo(() => thaiTargetCounts({
     requested: customTargets && customTargets.length && !_contract ? customTargets.length : _selection.short ? targets.length : THAI_TRACK_TARGET_COUNT + (_contract ? (_rawTargets || []).filter(w => w && w._phraseReview).length : 0),   // the phrases due ride on top of the 30; a track that is short by design asks for what exists
@@ -46659,13 +46766,15 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
     // guard a revision track would write its words into the Daily new-word slots.
     if (!targets || !targets.length || mode === 'weak' || mode === 'revision') return
     if (topic) return   // v698: topic words never occupy the curriculum's Daily new-word slots
-    const slotIds = targets.filter(w => w.status === 'new').slice(0, newSlotsFor(vocab)).map(w => w.id)
+    let slotIds = targets.filter(w => w.status === 'new').slice(0, newSlotsFor(vocab)).map(w => w.id)
     if (!slotIds.length) return
     const prev = dailyNewWords?.wordIds || []
+    // v781 — a New word that an unreviewed track holds keeps its saved slot (a word rated Hard on that track stays New and must still be offered when the track is rated)
+    { const keep = unreviewedHoldKeepSlots(prev, vocab, tracks, 'th').filter(id => !slotIds.includes(id)); if (keep.length) slotIds = slotIds.concat(keep) }
     const same = prev.length === slotIds.length && [...prev].sort((a, b) => a - b).every((id, i) => id === [...slotIds].sort((a, b) => a - b)[i])   // same words = same slots, whatever the order
     if (same) return
     onSaveDailyNewWords?.({ date: new Date().toISOString().slice(0, 10), wordIds: slotIds })
-  }, [targets, dailyNewWords, mode, vocab, sessionTargets])
+  }, [targets, dailyNewWords, mode, vocab, sessionTargets, tracks])
 
   const isWeak = mode === 'weak'
   const color = isWeak ? '#ef4444' : '#10b981'
@@ -46683,7 +46792,7 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
         vocab, onLog: log, deferMetadata: true,
         onProgress: (pct, msg) => { setQcProgress(pct || 0); if (msg) setQcStatus(msg) },
       })
-      const _fin = await finaliseThaiTrackAfterQc(track, res, { vocab, apiKey, model: genModel, onLog: log })
+      const _fin = await finaliseThaiTrackAfterQc(track, res, { vocab: _vocabHold, apiKey, model: genModel, onLog: log })
       const corrected = { ..._fin, _qcDone: true, _qcCounts: res && res.counts }
       setQcResult(res); setFinalTrack(corrected); setQcPhase('done')
       log('\u2705 Quality check complete')
@@ -46767,7 +46876,7 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
     const log = msg => { logAll(msg); setGenLog(prev => [...prev.slice(-300), generationLogFormat(msg)]) }
     setThRetrying(true); setListenPhase('FINALISING')
     if (!aiRunRef.current) aiRunRef.current = aiBeginRun('daily-track', null, { genModel: t0.generationModel || GEMINI_DEFAULT_MODEL })
-    try { const fin = await thaiRetryMissingRecalls(t0, { vocab, apiKey, model: genModel, onLog: log }); if (fin) setGeneratedTrack(fin) }
+    try { const fin = await thaiRetryMissingRecalls(t0, { vocab: _vocabHold, apiKey, model: genModel, onLog: log }); if (fin) setGeneratedTrack(fin) }
     catch (e) { if (e && (e.fatalProvider || e.cancelled)) log('\u26D4 ' + e.message); else log('\u274C retry failed: ' + (e.message || e)) }
     setListenPhase('DONE'); setThRetrying(false)
   }
@@ -46825,6 +46934,7 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
           // one environment line at the top of the exported log, so a failure that only happens in one browser can be told apart
           // from a network / provider failure (booleans and counts only — never a key, code or address)
           try { logAll('\u{1F9EA} ENV · ' + (typeof navigator !== 'undefined' ? navigator.userAgent : 'no navigator') + ' · targets ' + (activeTargets || []).length + ' · learned words ' + (vocab || []).filter(w => w && (w.status === 'known' || w.status === 'learning')).length + '/' + (vocab || []).length + ' · gemini key ' + (isGeminiApiKey(apiKey) ? 'set' : 'none') + ' · model ' + (function () { try { return aiModelForRequest(aiRunRef.current, 'generate') } catch (e) { return '?' } })() + ' · release ' + APP_VERSION + ' · build ' + APP_BUILD_VERSION) } catch (e) {}
+          if (_holdNote) logAll(_holdNote)       // v781: one plain line when the words of unreviewed tracks were left out of this track
           // Quick API sanity check on first run
           console.log('[Generator] generationSource=gemini model=' + genModel + ' key=' + (apiKey ? 'set' : 'NONE'))
           // Seed phoneticsRef from vocab words that already have phonetics stored
@@ -46860,7 +46970,7 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
             const _gl = m => { logAll(m); setGenLog(prev => [...prev.slice(-8), m]) }
             _gl('\u{1F9EA} NEW GENERATOR (test) \u00B7 ' + GEN2_VERSION + ' \u00B7 build ' + APP_BUILD_VERSION)
             let _n = 0
-            _g2 = await thGen2MainPairs({ targets: activeTargets, vocab, apiKey, scene: sceneDataRef.current,
+            _g2 = await thGen2MainPairs({ targets: activeTargets, vocab: _vocabHold, apiKey, scene: sceneDataRef.current,
               onLog: m => { if (/^\u2139/.test(m)) logAll(m); else _gl(m); if (/^\u2705 TEACHABLE/.test(m)) { _n++; setPairsDone(Math.min(_n * 3, activeTargets.length * 3)) } } })
             if (!_g2.pairs) { setPhase('error'); setError(_g2.error); return }
             pairs = _g2.pairs
@@ -47056,7 +47166,7 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
             // v649 FINAL_TRACK: rejected-pair removal → quota recovery (3 valid TARGET PAIRS per
             // target word) → recovery QC → final metadata → invariants. Listening waits for this.
             const _qlog = (msg) => { logAll(msg); setGenLog(prev => [...prev.slice(-300), generationLogFormat(msg)]) }
-            _finalTrack = await finaliseThaiTrackAfterQc(track, result, { vocab, apiKey, model: _qcModel, onLog: _qlog, cancelRef: qrCancel })
+            _finalTrack = await finaliseThaiTrackAfterQc(track, result, { vocab: _vocabHold, apiKey, model: _qcModel, onLog: _qlog, cancelRef: qrCancel })
             const _ft = _finalTrack
             setGeneratedTrack(prev => prev ? { ...prev, ...finalTrackIdentityFields(_ft), pairs: _ft.pairs, _finalAudit: _ft._finalAudit, _coverage: _ft._coverage, _semanticAudit: _ft._semanticAudit,
               _closedVocab: _ft._closedVocab, integrity: _ft.integrity, finalTrack: _ft.finalTrack } : prev)
@@ -53968,7 +54078,7 @@ function ThaiTeacher({ lang, onSetLang }) {
     if (v === 'generate-daily') { setResumeDraft(null); setGenMode('daily'); setCustomTargets(null); setView('generate') }
     else if (v === 'generate-revision') {
       // Shared, language-neutral selector: previously introduced words only.
-      const rev = selectRevisionTargets('th', vocab)   // v659 §1: THE canonical Revision selector (shared with Listening)
+      const rev = selectRevisionTargets('th', unreviewedHoldVocab(vocab, tracks, 'th'))   // v659 §1: THE canonical Revision selector (shared with Listening); v781: without the words of an unreviewed track
       if (!rev.targets.length) return
       setResumeDraft(null); setGenMode('revision'); setCustomTargets(rev.targets); setView('generate')
     }
@@ -56810,6 +56920,7 @@ function selectRevisionTrackTargets({ vocab, maxTargets = REVISION_TRACK_MAX, to
     if (!w || w.id == null || seen.has(w.id)) return false
     seen.add(w.id)
     if (w.duplicateOf) return false     // v641: a retired alias/duplicate is never a target; its canonical id is
+    if (w._heldUnreviewed) return false // v781: a word of a track that is still unrated waits (see unreviewedHoldVocab); the next ranked word takes its place
     return revisionEligible(w)
   })
   const ranked0 = pool.slice().sort((a, b) => _revCompare(a, b, day))
@@ -56871,7 +56982,11 @@ function selectTrackTargets(opts) {
   const beltPriority = opts.beltPriority !== false
   // Build a candidate pool LARGER than the track so the reserved NEW slots are not
   // crowded out by due words competing for the same cap.
-  const belt = beltPriority ? beltPriorityCandidates(vocab, cap * 3, today, opts.lang) : { first: null, candidates: null }
+  // v781 — the words of a track that is still unrated (marked by unreviewedHoldVocab) are not candidates: the belt, the quota and the ranks are read from the whole list as before, but every list a target
+  // is taken from skips them, so the next eligible word takes the place (heldN is 0 — and nothing below differs from v780 — when nothing is held)
+  const heldN = vocab.reduce((k, w) => k + (w && w._heldUnreviewed ? 1 : 0), 0), notHeld = w => !(w && w._heldUnreviewed)
+  const belt = beltPriority ? beltPriorityCandidates(vocab, cap * 3 + heldN, today, opts.lang) : { first: null, candidates: null }
+  if (heldN && belt.candidates) belt.candidates = belt.candidates.filter(notHeld).slice(0, cap * 3)
   // Everything below draws from this scope, so SRS ranks WITHIN the belt rather
   // than across the whole bank.
   const scope = belt.candidates && belt.candidates.length ? belt.candidates : vocab
@@ -56879,12 +56994,14 @@ function selectTrackTargets(opts) {
   const inScope = list => scopeIds ? list.filter(w => scopeIds.has(w.id)) : list
 
   // A. DUE — §6, using the language/SRS rule supplied by the caller.
-  const dueSelector = opts.dueSelector || (v => v.filter(w =>
+  const dueSelector0 = opts.dueSelector || (v => v.filter(w =>
     w.status !== 'new' && w.dueDate && w.dueDate <= today))
+  const dueSelector = heldN ? (v => dueSelector0(v).filter(notHeld)) : dueSelector0
   // Reserve the NEW allowance BEFORE due words claim the cap. Taking `cap` due
   // words first left zero room for new ones, so a learner with plenty of unseen
   // vocabulary could still be offered none.
-  const newSelector = opts.newSelector || (() => [])
+  const newSelector0 = opts.newSelector || (() => [])
+  const newSelector = heldN ? (v => newSelector0(v).filter(notHeld)) : newSelector0
   const newAllowance = beltPriority ? newWordQuotaFor(vocab, opts.lang) : cap
   const availableNew = inScope(newSelector(vocab)).filter(w => isGenuinelyNew(w) || w._occupiesNewSlot).length
   const reserve = Math.min(newAllowance, availableNew)
@@ -56906,7 +57023,7 @@ function selectTrackTargets(opts) {
   // Reinforcement also stays inside the belt scope; completed words never displace
   // unfinished ones while any remain.
   const pool = scope
-    .filter(w => !used.has(w.id) && introducedPredicate(w))
+    .filter(w => !used.has(w.id) && notHeld(w) && introducedPredicate(w))
     .map(w => ({ w, s: scoreFn(w, ctx) }))
     .sort((a, b) => (b.s - a.s) || (a.w.id - b.w.id))       // deterministic tie-break
   const reinforce = pool.slice(0, Math.max(0, cap - used.size)).map(x => x.w)
@@ -56924,7 +57041,7 @@ function selectTrackTargets(opts) {
   // INTRODUCED word so the track still reaches its size. Genuinely unseen words are
   // excluded here — they may only enter through the NEW allowance.
   const beltPool = (belt.candidates || []).filter(w => !already.has(w.id))
-  const widerPool = vocab.filter(w => !already.has(w.id) && !beltPool.some(b => b.id === w.id))
+  const widerPool = vocab.filter(w => !already.has(w.id) && notHeld(w) && !beltPool.some(b => b.id === w.id))
   // FILTER BEFORE SLICE. Slicing first filled the quota with unseen words that were
   // then discarded, leaving the track short (11 of 30 instead of 8 DUE + 3 NEW + 19).
   const topUp = [...beltPool, ...widerPool]
@@ -57646,7 +57763,7 @@ function GenCheckpointChoice({ offer, total, langLabel, onRetryMissing, onStartN
     </>
   )
 }
-function MandarinGenerator({ vocab, targets, selection, cred, trackMode, tracks, onGenerated, onBack }) {
+function MandarinGenerator({ vocab, targets, selection, cred, trackMode, tracks, holdNote, onGenerated, onBack }) {
   const [phase, setPhase] = useState('idle')
   const [fullLog, setFullLog] = useState([])
   const [liveLog, setLiveLog] = useState([])
@@ -57749,6 +57866,7 @@ function MandarinGenerator({ vocab, targets, selection, cred, trackMode, tracks,
   async function startGeneration(resumeCp) {
       setPhase('generating')
       if (!aiRunRef.current) aiRunRef.current = aiBeginRun('zh-track')                 // v649: generation + QC + recovery in ONE run
+      if (holdNote && !resumeCp) push(holdNote)                                         // v781: one plain line when the words of unreviewed tracks were left out of this track (not on a resumed draft: its selection is fixed)
       try {
         // v680 — "Use the new generator (test)" (Daily Track only): Gen2 writes the recalls, then the unchanged QC / FINAL_TRACK / Save
         const useGen2 = trackMode !== 'revision' && trackMode !== 'srs' && (await stGet(ZH_GEN2_SETTING_KEY).catch(() => null)) === true
@@ -58872,7 +58990,7 @@ function Gen2Switch({ settingKey, onChange, note }) {
     </div>
   )
 }
-function JapaneseGenerator({ vocab, targets, selection, register: registerProp, cred, trackMode, tracks, onGenerated, onBack }) {
+function JapaneseGenerator({ vocab, targets, selection, register: registerProp, cred, trackMode, tracks, holdNote, onGenerated, onBack }) {
   // v667 §4 — the speech style is FROZEN when the generator opens: a later change of the dashboard selector never
   // reaches an in-progress track (the TrackContext, every prompt, recovery and the saved track read this snapshot)
   const [register] = useState(() => canonicalJapaneseSpeechStyle(registerProp))
@@ -59069,6 +59187,7 @@ function JapaneseGenerator({ vocab, targets, selection, register: registerProp, 
     setCurrentTargetIdx(-1); setCurrentTargetId(null); setCurrentRecallIndex(0); setCurrentCheckTier(0); setTargetProgress({})
     try {
       push('\u{1F9EA} NEW GENERATOR (test) \u00B7 ' + GEN2_VERSION + ' \u00B7 build ' + APP_BUILD_VERSION)
+      if (holdNote) push(holdNote)       // v781
       let n = 0
       const out = await jaGen2MainTrack({ targets, selection, vocab, register, apiKey, model, trackMode, runId: aiRunRef.current, scene,
         onLog: m => { push(m, !/^\u2139/.test(m)); if (/^\u2705 TEACHABLE/.test(m)) { n++; setRecallDone(Math.min(n * 3, recallTotal)); setWordStatus(n + ' of ' + (targets || []).length + ' words ready') } } })
@@ -59092,6 +59211,7 @@ function JapaneseGenerator({ vocab, targets, selection, register: registerProp, 
     setCurrentTargetIdx(-1); setCurrentTargetId(null); setCurrentRecallIndex(0); setCurrentCheckTier(0); setTargetProgress({})
     try {
       push('\u2713 Scene ready')
+      if (holdNote) push(holdNote)       // v781: one plain line when the words of unreviewed tracks were left out of this track
       const _tc = jaTrackContext()
       const _guard = createJaCostGuard((targets || []).length * 3, null, { onLog: m => push(m), runId: aiRunRef.current })      // v672 §3 — one efficiency guard (strategy changes; whole-track hard limit) for generation AND auto-recovery
       aiSetTrackId(_tc.trackId)
@@ -59754,12 +59874,12 @@ function JapaneseTeacher({ lang, onSetLang }) {
   function onTrackGenerated(rawTrack) {
     // A newly generated Main Track builds its Listening Track automatically.
     try { setListenAutoFor(listeningTrackId(rawTrack)) } catch (e) {}
-    const track = stampTrackMode(trackMode === 'revision' ? rawTrack : jazhAttachFramingWords(rawTrack, vocab, 'ja'), trackMode, targets)
+    const track = stampTrackMode(trackMode === 'revision' ? rawTrack : jazhAttachFramingWords(rawTrack, heldVocab, 'ja'), trackMode, targets)
     if (!track) { setNotice('Revision track was not saved: it contained a word you have not learned yet.'); setView('dashboard'); return }
     saveTracksJa([...tracks, track])
     // Only a Daily Track holds new-word slots. A revision track must neither use
     // nor add to the Daily allowance.
-    if (trackMode !== 'revision') saveSlots((targets || []).map(t => t.id))
+    if (trackMode !== 'revision') saveSlots(unreviewedHoldSlotIds((targets || []).map(t => t.id), { slots, vocab, tracks, lang: 'ja' }))      // v781: a New word that an unreviewed track holds keeps its saved slot
     // v745 — the queue ("Next in queue") is emptied of the words this Daily used (a Revision track leaves it alone, as for Thai)
     try { if (trackMode !== 'revision') { const _cl = thaiQueueClearUsed(vocab, { ...track, selectedTargetIds: track.selectedTargetIds || (targets || []).map(t => t.id) }); if (_cl) saveVocabJa(_cl) } } catch (e) {}
     if (track && track._qcDone) {
@@ -59829,7 +59949,7 @@ function JapaneseTeacher({ lang, onSetLang }) {
     // Rewriting the daily slots from a REVISION track's words would overwrite the
     // held Daily words. Ratings still update SRS below for both modes.
     if (trackModeOf(activeTrack) !== 'revision')
-      saveSlots(next.filter(w => (dailyTargets || []).some(t => t.id === w.id) && w.status === 'new').map(w => w.id))
+      saveSlots(unreviewedHoldSlotIds(next.filter(w => (dailyTargets || []).some(t => t.id === w.id) && w.status === 'new').map(w => w.id), { slots, vocab: next, tracks, lang: 'ja', done: activeTrack }))      // v781: the rated track's own New words (rated Hard) and the slots another unreviewed track holds stay
     if (activeTrack) saveTracksJa(tracks.map(t =>
       (t === activeTrack || (t.createdAt && t.createdAt === activeTrack.createdAt))
         ? { ...t, rated: true, keywords } : t))
@@ -59844,11 +59964,14 @@ function JapaneseTeacher({ lang, onSetLang }) {
   const recentTrackWordIds = useMemo(
     () => [...tracks].reverse().slice(0, 3).map(t => (t.keywords || []).map(k => k.wordId).filter(Boolean)),
     [tracks])
+  // v781 — the words of a track that is still unrated are left out of the next Daily / Revision: the selectors read this list (the held words marked), everything else reads the plain `vocab`
+  const heldVocab = useMemo(() => unreviewedHoldVocab(vocab, tracks, 'ja'), [vocab, tracks])
+  const holdNote = useMemo(() => unreviewedHoldNote(heldVocab), [heldVocab])
   const selection = useMemo(() => hasVocab ? selectTrackTargets({
-    vocab: jazhWordsOnly(vocab), targetCap: TRACK_TARGET_CAP, recentTrackWordIds, lang: 'ja',     // phrases are scheduled apart (jazhWithPhrases)
+    vocab: jazhWordsOnly(heldVocab), targetCap: TRACK_TARGET_CAP, recentTrackWordIds, lang: 'ja',     // phrases are scheduled apart (jazhWithPhrases)
     newSelector: v => japaneseSelectNewSlots(v, slots),      // §5 unchanged new-slot logic
   }) : { targets: [], counts: { total:0, new:0, due:0, reinforce:0 }, expectedRecalls: 0 },
-  [vocab, slots, hasVocab, recentTrackWordIds])
+  [heldVocab, slots, hasVocab, recentTrackWordIds])
   // FEASIBILITY GATE. Selection is SRS-driven and never asked whether a target can
   // be EXPRESSED with the learner's inventory: 乗る needs 電車/バス, 降りる a vehicle,
   // 難しい something to describe. Those were selected anyway and burned every
@@ -59857,18 +59980,20 @@ function JapaneseTeacher({ lang, onSetLang }) {
   const dailyTargets = useMemo(() => {
     const raw = selection.targets || []
     if (!raw.length || !hasVocab) return raw
-    try { return japaneseDailyFeasibleTargets(raw, vocab) } catch (e) { return raw }        // never block a track on the gate
-  }, [selection, vocab, hasVocab])
+    try { return japaneseDailyFeasibleTargets(raw, heldVocab) } catch (e) { return raw }        // never block a track on the gate
+  }, [selection, heldVocab, hasVocab])
   // REVISION TRACK — same shared selector as Thai and Mandarin. It never
   // consumes or accumulates the Daily Track's new-word allowance.
   const [trackMode, setTrackMode] = useState('daily')
   // v659 §1 — the canonical Revision selector (shared with the Listening Track)
   const revisionCanon = useMemo(() => selectRevisionTargets('ja', vocab), [vocab])
-  const revisionSelection = revisionCanon.selection
+  // v781 — the Revision TRACK leaves out the words of an unreviewed track; the Listening Track keeps the plain canonical selection (it builds from learned words and is out of the hold's scope)
+  const revisionHeld = useMemo(() => heldVocab === vocab ? revisionCanon : selectRevisionTargets('ja', heldVocab), [heldVocab, vocab, revisionCanon])
+  const revisionSelection = revisionHeld.selection
   const listeningSelection = revisionCanon
   // v649 §2: the frozen 30-target contract (same core as Thai and Mandarin)
-  const targets = useMemo(() => trackMode === 'revision' ? revisionCanon.targets
-    : jazhDailyTargets(dailyTargets, vocab, 'ja'), [trackMode, revisionCanon, dailyTargets, vocab])
+  const targets = useMemo(() => trackMode === 'revision' ? revisionHeld.targets
+    : jazhDailyTargets(dailyTargets, heldVocab, 'ja'), [trackMode, revisionHeld, dailyTargets, heldVocab])
 
   function startTrack() {
     if (!hasVocab) { setNotice('Japanese vocabulary has not been loaded yet.'); return }
@@ -59911,7 +60036,7 @@ function JapaneseTeacher({ lang, onSetLang }) {
         {String(view).startsWith('browse-') && <WordListView vocab={vocab} lang="ja" initialFilter={String(view).slice(7)} onBack={() => setView('dashboard')} onVocabUpdate={saveVocabJa} />}
         {view === 'generate' && (
           <ErrorBoundary>
-            <JapaneseGenerator vocab={vocab} targets={targets} selection={trackMode === 'revision' ? revisionSelection : selection} trackMode={trackMode} tracks={tracks} register={register} cred={cred}
+            <JapaneseGenerator vocab={heldVocab} targets={targets} selection={trackMode === 'revision' ? revisionSelection : selection} trackMode={trackMode} tracks={tracks} register={register} cred={cred} holdNote={holdNote}
               onGenerated={onTrackGenerated} onBack={() => setView('dashboard')} />
           </ErrorBoundary>
         )}
@@ -61963,7 +62088,7 @@ function japaneseDailyFeasibleTargets(raw, vocab) {
     }
   }
   // v651 §12 — every other replacement is an already-INTRODUCED word (tagged review)
-  const pool = (vocab || []).filter(w => !raw.some(t => t.id === w.id) && !out.some(t => t.id === w.id) && hasBeenIntroduced(w)).map(w => ({ ...w, selectionRole: 'reinforce', _selectorStage: 'feasibility-backfill' }))
+  const pool = (vocab || []).filter(w => !raw.some(t => t.id === w.id) && !out.some(t => t.id === w.id) && !w._heldUnreviewed && hasBeenIntroduced(w)).map(w => ({ ...w, selectionRole: 'reinforce', _selectorStage: 'feasibility-backfill' }))     // v781: not a held word
   const filled = backfillJapaneseTargets(out, part.deferred, pool, inv0, raw.length)
   return filled.length ? filled : raw
 }
@@ -64964,14 +65089,14 @@ function japaneseSelectNewSlots(vocab, savedSlots) {
   // carried slots never exceed it
   const carried = (savedSlots || [])
     .map(id => vocab.find(w => w.id === id))
-    .filter(w => w && w.status === 'new')
+    .filter(w => w && w.status === 'new' && !w._heldUnreviewed)       // v781: a New word of a track that is still unrated keeps its slot saved but is not offered again; the next unseen word takes the place
     .sort(byOrder).slice(0, slotCount)
   carried.forEach(w => { w._occupiesNewSlot = true })
   const carriedIds = new Set(carried.map(w => w.id))
 
   // Free slots refill from the lowest unseen unlockOrder — never randomised.
   const pool = vocab
-    .filter(w => w.status === 'new' && !carriedIds.has(w.id) && (w.repCount || 0) === 0 && !w.lastSeen)
+    .filter(w => w.status === 'new' && !carriedIds.has(w.id) && !w._heldUnreviewed && (w.repCount || 0) === 0 && !w.lastSeen)
     .sort(byOrder)
   const need = Math.max(0, slotCount - carried.length)
   return [...carried.sort(byOrder), ...pool.slice(0, need)]
@@ -65135,17 +65260,22 @@ function MandarinTeacher({ lang, onSetLang }) {
   const recentTrackWordIds = useMemo(
     () => [...tracks].reverse().slice(0, 3).map(t => (t.keywords || []).map(k => k.wordId).filter(Boolean)),
     [tracks])
+  // v781 — the words of a track that is still unrated are left out of the next Daily / Revision: the selectors read this list (the held words marked), everything else reads the plain `vocab`
+  const heldVocab = useMemo(() => unreviewedHoldVocab(vocab, tracks, 'zh'), [vocab, tracks])
+  const holdNote = useMemo(() => unreviewedHoldNote(heldVocab), [heldVocab])
   const newSelection = useMemo(() => (vocab.length ? selectTrackTargets({
-    vocab: jazhWordsOnly(vocab), targetCap: TRACK_TARGET_CAP, recentTrackWordIds, lang: 'zh',     // phrases are scheduled apart (jazhWithPhrases)
+    vocab: jazhWordsOnly(heldVocab), targetCap: TRACK_TARGET_CAP, recentTrackWordIds, lang: 'zh',     // phrases are scheduled apart (jazhWithPhrases)
     newSelector: v => mandarinSelectTargets(v, slots),
   }) : { targets: [], counts:{ total:0, new:0, due:0, reinforce:0 }, expectedRecalls:0 }),
-  [vocab, slots, recentTrackWordIds])
+  [heldVocab, slots, recentTrackWordIds])
   // §17 — a review track drills due words ONLY: no new-word slot is consumed.
   // REVISION TRACK — the shared, language-neutral selector. Hard → overdue → due →
   // reinforce, previously-introduced words only, never any new vocabulary.
   // v659 §1 — the canonical Revision selector (shared with the Listening Track)
   const revisionCanon = useMemo(() => selectRevisionTargets('zh', vocab), [vocab])
-  const revisionSelection = revisionCanon.selection
+  // v781 — the Revision TRACK leaves out the words of an unreviewed track; the Listening Track keeps the plain canonical selection (it builds from learned words and is out of the hold's scope)
+  const revisionHeld = useMemo(() => heldVocab === vocab ? revisionCanon : selectRevisionTargets('zh', heldVocab), [heldVocab, vocab, revisionCanon])
+  const revisionSelection = revisionHeld.selection
   const listeningSelection = revisionCanon
   const srsSelection = revisionSelection
   const selection = (trackMode === 'revision' || trackMode === 'srs') ? revisionSelection : newSelection
@@ -65157,36 +65287,36 @@ function MandarinTeacher({ lang, onSetLang }) {
   // substitutes come from the revision selector's own ranked list, so its priority
   // order is kept.
   const targets = useMemo(() => {
-    if (trackMode === 'revision' || trackMode === 'srs') return revisionCanon.targets   // v659: the canonical Revision selection
+    if (trackMode === 'revision' || trackMode === 'srs') return revisionHeld.targets   // v659: the canonical Revision selection (v781: without the words of an unreviewed track)
     const raw = selection.targets || []
     if (!raw.length || !vocab.length) return raw
     try {
-      const inv0 = mandarinLearnerInventory(vocab, raw), rules0 = scarcityRules(inv0)
+      const inv0 = mandarinLearnerInventory(heldVocab, raw), rules0 = scarcityRules(inv0)
       const isRev = trackMode === 'revision' || trackMode === 'srs'
-      const wv = jazhWordsOnly(vocab)
+      const wv = jazhWordsOnly(heldVocab)
       const pool = isRev
         ? selectRevisionTrackTargets({ vocab: wv, maxTargets: 100000, language: 'zh' }).targets
         : [...wv].sort((a, b) => (a.unlockOrder || 0) - (b.unlockOrder || 0))
       const g = gateTargetsByFeasibility(raw, pool,
-        w => mandarinTargetTeachable(w, inv0, vocab, rules0),
+        w => mandarinTargetTeachable(w, inv0, heldVocab, rules0),
         w => !hasBeenIntroduced(w))
       g.deferred.forEach(d => console.info('[zh] deferred ' + d.target.chinese +
         ' (not expressible with current vocabulary)' + (d.replacedBy ? ' → ' + d.replacedBy.chinese : '')))
-      return isRev ? jazhContractTargets(g.targets, 'zh', wv, 'revision') : jazhDailyTargets(g.targets, vocab, 'zh')
+      return isRev ? jazhContractTargets(g.targets, 'zh', wv, 'revision') : jazhDailyTargets(g.targets, heldVocab, 'zh')
     } catch (e) { return raw }        // the gate can never block a track
-  }, [selection, vocab, trackMode, revisionCanon])
+  }, [selection, heldVocab, vocab, trackMode, revisionHeld])
 
   function onTrackGenerated(rawTrack) {
     // A newly generated Main Track builds its Listening Track automatically.
     try { setListenAutoFor(listeningTrackId(rawTrack)) } catch (e) {}
-    const track = stampTrackMode((trackMode === 'revision' || trackMode === 'srs') ? rawTrack : jazhAttachFramingWords(rawTrack, vocab, 'zh'), trackMode, targets)
+    const track = stampTrackMode((trackMode === 'revision' || trackMode === 'srs') ? rawTrack : jazhAttachFramingWords(rawTrack, heldVocab, 'zh'), trackMode, targets)
     if (!track) { setNotice('Revision track was not saved: it contained a word you have not learned yet.'); setView('dashboard'); return }
     saveTracksZh([...tracks, track])
     if (track && track._qcDone) {
       setActiveTrack(track); setPlayerResumeCompleted(false); setView('player'); return
     }
     // §17 — only a new-word track consumes daily-new slots.
-    if (trackMode === 'daily') saveSlots((targets || []).map(t => t.id))
+    if (trackMode === 'daily') saveSlots(unreviewedHoldSlotIds((targets || []).map(t => t.id), { slots, vocab, tracks, lang: 'zh' }))      // v781: a New word that an unreviewed track holds keeps its saved slot
     // v745 — the queue ("Next in queue") is emptied of the words this Daily used (other track kinds leave it alone, as for Thai)
     try { if (trackMode === 'daily') { const _cl = thaiQueueClearUsed(vocab, { ...track, selectedTargetIds: track.selectedTargetIds || (targets || []).map(t => t.id) }); if (_cl) saveVocabZh(_cl) } } catch (e) {}
     setPendingReviewTrack(track)
@@ -65230,7 +65360,7 @@ function MandarinTeacher({ lang, onSetLang }) {
     })
     saveVocabZh(next)
     // Key off the track being PLAYED, not the current mode setting.
-    if (trackModeOf(activeTrack) !== 'revision') saveSlots(next.filter(w => (newTargets || []).some(t => t.id === w.id) && w.status === 'new').map(w => w.id))
+    if (trackModeOf(activeTrack) !== 'revision') saveSlots(unreviewedHoldSlotIds(next.filter(w => (newTargets || []).some(t => t.id === w.id) && w.status === 'new').map(w => w.id), { slots, vocab: next, tracks, lang: 'zh', done: activeTrack }))      // v781: the rated track's own New words (rated Hard) and the slots another unreviewed track holds stay
     if (activeTrack) saveTracksZh(tracks.map(t =>
       (t === activeTrack || (t.createdAt && t.createdAt === activeTrack.createdAt)) ? { ...t, rated:true, keywords } : t))
     setActiveTrack(null); setPlayerResumeCompleted(false); setView('dashboard')
@@ -65284,7 +65414,7 @@ function MandarinTeacher({ lang, onSetLang }) {
         )}
         {view === 'generate' && (
           <ErrorBoundary>
-            <MandarinGenerator vocab={vocab} targets={targets} selection={selection} cred={cred} trackMode={trackMode} tracks={tracks}
+            <MandarinGenerator vocab={heldVocab} targets={targets} selection={selection} cred={cred} trackMode={trackMode} tracks={tracks} holdNote={holdNote}
               onGenerated={onTrackGenerated} onBack={() => setView('dashboard')} />
           </ErrorBoundary>
         )}
@@ -65617,7 +65747,7 @@ function CantoneseBasicsPanel({ track, hour }) {
         : 'The track opens with one of the greetings and closes with one of the goodbyes that suit this time of day (a morning greeting only before noon). They are free to use from day one, even where the word is taught later, and they are not one of the three recalls of a word.'}</p>
     </div>)
 }
-function CantoneseGenerator({ vocab, targets, selection, cred, trackMode, tracks, held, onGenerated, onBack }) {
+function CantoneseGenerator({ vocab, targets, selection, cred, trackMode, tracks, held, holdNote, onGenerated, onBack }) {
   const [phase, setPhase] = useState('idle')          // idle | generating | done | error
   const [fullLog, setFullLog] = useState([])
   const [recallDone, setRecallDone] = useState(0)
@@ -65638,7 +65768,7 @@ function CantoneseGenerator({ vocab, targets, selection, cred, trackMode, tracks
     else if (!targets || !targets.length) { setError('No Cantonese targets available.'); setPhase('error') }
   }, [])
   async function startGeneration() {
-    setPhase('generating'); setError(''); setRecallDone(0); setTargetProgress({}); setFullLog([]); setReviewed(null); setReviewBusy(false)
+    setPhase('generating'); setError(''); setRecallDone(0); setTargetProgress({}); setFullLog(holdNote ? [holdNote] : []); setReviewed(null); setReviewBusy(false)      // v781: one plain line when the words of unreviewed tracks were left out of this track
     const startedAt = new Date().toISOString()
     try {
       const res = await generateCantoneseTrack(targets, vocab, (done, total, meta) => {
@@ -65900,12 +66030,17 @@ function CantoneseTeacher({ lang, onSetLang }) {
   const saveSlots = useCallback(async ids => { setSlots(ids); await stSet(YUE.dailyNew, { date:new Date().toISOString().slice(0, 10), wordIds:ids }) }, [])
 
   const recentTrackWordIds = useMemo(() => [...tracks].reverse().slice(0, 3).map(t => (t.keywords || []).map(k => k.wordId).filter(Boolean)), [tracks])
+  // v781 — the words of a track that is still unrated are left out of the next Daily / Revision: the selectors read this list (the held words marked), everything else reads the plain `vocab`
+  const heldVocab = useMemo(() => unreviewedHoldVocab(vocab, tracks, 'yue'), [vocab, tracks])
+  const holdNote = useMemo(() => unreviewedHoldNote(heldVocab), [heldVocab])
   const newSelection = useMemo(() => (vocab.length ? selectTrackTargets({
-    vocab: jazhWordsOnly(vocab), targetCap: TRACK_TARGET_CAP, recentTrackWordIds, lang: 'yue',
+    vocab: jazhWordsOnly(heldVocab), targetCap: TRACK_TARGET_CAP, recentTrackWordIds, lang: 'yue',
     newSelector: v => cantoneseSelectTargets(v, slots),
-  }) : { targets: [], counts:{ total:0, new:0, due:0, reinforce:0 }, expectedRecalls:0 }), [vocab, slots, recentTrackWordIds])
+  }) : { targets: [], counts:{ total:0, new:0, due:0, reinforce:0 }, expectedRecalls:0 }), [heldVocab, slots, recentTrackWordIds])
+  // (Cantonese has no Listening Track yet; the canonical Revision selection is kept apart all the same, as in the other languages)
   const revisionCanon = useMemo(() => selectRevisionTargets('yue', vocab), [vocab, modulesReady])
-  const revisionSelection = revisionCanon.selection
+  const revisionHeld = useMemo(() => heldVocab === vocab ? revisionCanon : selectRevisionTargets('yue', heldVocab), [heldVocab, vocab, modulesReady, revisionCanon])
+  const revisionSelection = revisionHeld.selection
   const isRev = trackMode === 'revision' || trackMode === 'srs'
   const selection = isRev ? revisionSelection : newSelection
   // FEASIBILITY GATE (the learner-vocabulary rule): a word no module can serve for THIS learner (no lesson uses only the words taught, the free words and the word itself) is
@@ -65913,20 +66048,20 @@ function CantoneseTeacher({ lang, onSetLang }) {
   const daily = useMemo(() => {
     const raw = newSelection.targets || []
     if (!raw.length || !vocab.length) return { targets: raw, deferred: [] }
-    const g = yueDailyTargets(raw, vocab)
+    const g = yueDailyTargets(raw, heldVocab)
     g.deferred.forEach(d => console.info('[yue] deferred ' + d.target.chinese + ' (' + d.why + ')' + (d.replacedBy ? ' → ' + d.replacedBy.chinese : '')))
     return g
-  }, [newSelection, vocab, modulesReady])
+  }, [newSelection, heldVocab, vocab, modulesReady])
   const newTargets = daily.targets
   const srsTargets = revisionSelection.targets
-  const targets = isRev ? revisionCanon.targets : daily.targets
-  const held = isRev ? (revisionCanon.deferred || []) : daily.deferred
+  const targets = isRev ? revisionHeld.targets : daily.targets
+  const held = isRev ? (revisionHeld.deferred || []) : daily.deferred
 
   function onTrackGenerated(rawTrack) {
-    const track = stampTrackMode(isRev ? rawTrack : jazhAttachFramingWords(rawTrack, vocab, 'yue'), trackMode, targets)
+    const track = stampTrackMode(isRev ? rawTrack : jazhAttachFramingWords(rawTrack, heldVocab, 'yue'), trackMode, targets)
     if (!track) { setNotice('Revision track was not saved: it contained a word you have not learned yet.'); setView('dashboard'); return }
     saveTracksYue([...tracks, track])
-    if (trackMode === 'daily') saveSlots((targets || []).map(t => t.id))
+    if (trackMode === 'daily') saveSlots(unreviewedHoldSlotIds((targets || []).map(t => t.id), { slots, vocab, tracks, lang: 'yue' }))      // v781: a New word that an unreviewed track holds keeps its saved slot
     try { if (trackMode === 'daily') { const _cl = thaiQueueClearUsed(vocab, { ...track, selectedTargetIds: track.selectedTargetIds || (targets || []).map(t => t.id) }); if (_cl) saveVocabYue(_cl) } } catch (e) {}
     // the track arrives with its quality review (or the statement that it was not run) already on it: straight to the player
     setActiveTrack(track); setPlayerResumeCompleted(false); setView('player')
@@ -65943,7 +66078,7 @@ function CantoneseTeacher({ lang, onSetLang }) {
       return w
     })
     saveVocabYue(next)
-    if (trackModeOf(activeTrack) !== 'revision') saveSlots(next.filter(w => (newTargets || []).some(t => t.id === w.id) && w.status === 'new').map(w => w.id))
+    if (trackModeOf(activeTrack) !== 'revision') saveSlots(unreviewedHoldSlotIds(next.filter(w => (newTargets || []).some(t => t.id === w.id) && w.status === 'new').map(w => w.id), { slots, vocab: next, tracks, lang: 'yue', done: activeTrack }))      // v781: the rated track's own New words (rated Hard) and the slots another unreviewed track holds stay
     if (activeTrack) saveTracksYue(tracks.map(t => (t === activeTrack || (t.createdAt && t.createdAt === activeTrack.createdAt)) ? { ...t, rated:true, keywords } : t))
     setActiveTrack(null); setPlayerResumeCompleted(false); setView('dashboard')
   }
@@ -66000,7 +66135,7 @@ function CantoneseTeacher({ lang, onSetLang }) {
         )}
         {view === 'generate' && (
           <ErrorBoundary>
-            <CantoneseGenerator vocab={vocab} targets={targets} selection={selection} cred={cred} trackMode={trackMode} tracks={tracks} held={held}
+            <CantoneseGenerator vocab={heldVocab} targets={targets} selection={selection} cred={cred} trackMode={trackMode} tracks={tracks} held={held} holdNote={holdNote}
               onGenerated={onTrackGenerated} onBack={() => setView('dashboard')} />
           </ErrorBoundary>
         )}

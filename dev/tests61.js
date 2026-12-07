@@ -17,7 +17,9 @@ const TOPIC_REUSED = { 532: 5028, 539: 5027, 542: 5032, 555: 5019, 676: 5005 }
 // v706 — EXPECTED CHANGE (owner, 2026-10-20: "ดู = watch / look, เห็น = notice — never generalise them as look or see"): the glosses of
 // ดู (id 53, slot 55) and เห็น (id 786, slot 214) were changed on purpose. Only those gloss fields are put back before hashing, so every
 // other field of 1–500 is still pinned byte-for-byte.
-const V706_OWNER_GLOSS = { 53: { e: 'look' }, 786: { e: 'see', note: 'seeing something', usageNote: 'Perceive with the eyes. Deliberately "look at / watch" is ดู.' } }
+// v781 — EXPECTED CHANGE (owner, 7 Dec: ทั้งหมด means "altogether"): the gloss of ทั้งหมด (id 852, curriculum 473) was changed from "all" to "altogether, all" on purpose. It is the owner's gloss correction, handled
+// exactly like the two above: only that one gloss field is put back (to "all") before hashing, so every other field of 1–500 is still pinned byte-for-byte.
+const V706_OWNER_GLOSS = { 53: { e: 'look' }, 786: { e: 'see', note: 'seeing something', usageNote: 'Perceive with the eyes. Deliberately "look at / watch" is ดู.' }, 852: { e: 'all' } }
 
 ;(async () => {
   const c = load(FILE, { realBelt: true }); c.console.info = () => {}; c.console.warn = () => {}

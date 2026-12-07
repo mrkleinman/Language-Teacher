@@ -7,6 +7,10 @@
 // Real app code; no provider calls.
 //   node tests62.js            (current build: tt.compiled.js, or TT_FILE)
 'use strict'
+// 7 Dec: this suite's fixtures gave "not due yet" words the fixed due date 2026-12-01, which was in the future when the suite was written and is now in the past, so those words became due and the
+// expectations about review selection failed on the unchanged v779 app too (checked: same four / one failures on the v779 snapshot). A "not due" word now gets a due date 400 days after the run date.
+// No assertion is changed.
+const NOT_DUE = new Date(Date.now() + 400 * 864e5).toISOString().slice(0, 10)
 const fs = require('fs'), crypto = require('crypto')
 const { load } = require('./harness')
 const out = []; let fails = 0, n = 0
@@ -25,12 +29,12 @@ const DIGEST_1_800 = '64980fd89646af40a6d102e84a3a33fafba56124fdc0a3cb7186be9ebf
   const learner = (extra = {}) => {
     const v = c.initVocab().map(w => ({ ...w }))
     v.forEach(w => { const ci = w.curriculumIndex || 0
-      if (ci >= 1 && ci <= 500) Object.assign(w, { status: 'learning', introducedAt: '2026-08-01', lastSeen: '2026-10-01', okStreak: 1, interval: 30, repCount: 3, dueDate: '2026-12-01', difficulty: 'medium' })
+      if (ci >= 1 && ci <= 500) Object.assign(w, { status: 'learning', introducedAt: '2026-08-01', lastSeen: '2026-10-01', okStreak: 1, interval: 30, repCount: 3, dueDate: NOT_DUE, difficulty: 'medium' })
       else Object.assign(w, { status: w.status === 'locked' ? 'locked' : 'new', introducedAt: null, lastSeen: null, okStreak: 0, interval: 0, repCount: 0, dueDate: null, manualKnown: false }) })
     Object.entries(extra).forEach(([th, st]) => { const w = v.find(x => x.thai === th); if (w) Object.assign(w, st) })
     return v
   }
-  const taught = { status: 'learning', introducedAt: '2026-09-01', lastSeen: '2026-10-01', okStreak: 1, interval: 30, repCount: 3, dueDate: '2026-12-01', difficulty: 'medium' }
+  const taught = { status: 'learning', introducedAt: '2026-09-01', lastSeen: '2026-10-01', okStreak: 1, interval: 30, repCount: 3, dueDate: NOT_DUE, difficulty: 'medium' }
   const unseen = { status: 'new', introducedAt: null, lastSeen: null, okStreak: 0, interval: 0, repCount: 0, dueDate: null }
   const ctxOf = (V, targets = []) => c.buildThaiTrackVocabContext(V, targets, [])
   const span = (V, tok, targets) => { const x = ctxOf(V, targets); return c.classifyThaiSpan(tok, { ...x, allowedThaiWords: x.allowedSet, vocab: V }) }

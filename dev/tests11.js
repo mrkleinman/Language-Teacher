@@ -1,5 +1,9 @@
 // v645 — 30-TARGET CONTRACT: eligibility before selection, backfill, frozen selection (A–J) + live replay.
 // Real app code (compiled tt.jsx); v644 compiled for before/after. No model calls needed except J (mocked lines).
+// 7 Dec: this suite's fixtures gave "not due yet" words the fixed due date 2026-12-01, which was in the future when the suite was written and is now in the past, so those words became due and the
+// expectations about review selection failed on the unchanged v779 app too (checked: same four / one failures on the v779 snapshot). A "not due" word now gets a due date 400 days after the run date.
+// No assertion is changed.
+const NOT_DUE = new Date(Date.now() + 400 * 864e5).toISOString().slice(0, 10)
 const { load } = require('./harness')
 const fs = require('fs')
 const out = []; let fails = 0
@@ -72,7 +76,7 @@ function daily(c, vocab, mode = 'daily') {
   const thirty = verified.slice(0, 30)
   const preferred26 = verified.slice(0, 26), lower = verified.slice(26, 70)          // 44 valid lower-priority words
   const vA = learnerOnly(c, preferred26.concat(four, lower))
-  vA.forEach(w => { if (preferred26.includes(w.id) || four.includes(w.id)) { w.dueDate = '2026-09-01'; w.difficulty = 'hard' } else if (lower.includes(w.id)) { w.dueDate = '2026-12-01'; w.lastSeen = '2026-09-27' } })
+  vA.forEach(w => { if (preferred26.includes(w.id) || four.includes(w.id)) { w.dueDate = '2026-09-01'; w.difficulty = 'hard' } else if (lower.includes(w.id)) { w.dueDate = NOT_DUE; w.lastSeen = '2026-09-27' } })
   const dA = daily(c, vA)
   const sbA = dA.pw.selectionBackfills
   T('A', '30 preferred, 4 invalid, 40+ valid ⇒ skip the 4, take the next 4 ⇒ selected 30 ⇒ generation 30 ⇒ 90 pairs (BACKFILL slot/bucket logged)',

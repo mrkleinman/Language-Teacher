@@ -22,6 +22,9 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const FILE = process.env.TT_FILE || 'tt.compiled.js'
 const SRC = fs.readFileSync('tt.jsx', 'utf8')
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex').slice(0, 16)
+// 8 Dec — two owner changes made AFTER this suite's v781 reference was recorded: แน่นท้อง (265) is glossed "bloated, stuffed" (was "full (after eating)", which is อิ่ม), and ด้านใน (1134) reads "inside, interior (formal)" (the
+// tile is the same: the bracket is dropped). Wherever this suite compares the bank with the v781 reference it puts the v781 text of these two back first, like tests61 does for the other owner glosses.
+const OWNER_8DEC = { 265: 'full (after eating)', 1134: 'inside, interior' }
 let n = 0, fails = 0
 const T = (id, name, pass, detail) => { n++; if (!pass) fails++; console.log((pass ? 'PASS ' : 'FAIL ') + id + '  ' + name + (!pass && detail !== undefined ? '\n      ' + (typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 900) : '')) }
 const flush = async (k = 40) => { for (let i = 0; i < k; i++) await new Promise(r => setImmediate(r)) }
@@ -79,7 +82,7 @@ const tiles = ws => ws.map(w => ({ p: w.p, e: w.e, ph: w.ph }))
     T('A2', 'in that sentence the only tiles that change from v781 are ถูก and ลง (the same sentence: "down" now also says "get off") — and v781 had "cheap" there', same(diff.sort(), ['ลง', 'ถูก'].sort()) && was.find(w => w.p === 'ถูก').e === 'cheap', { diff, was })
     const two = tiles(det(c, SENTENCES[1])).find(w => w.p === 'ถูก'), three = tiles(det(c, SENTENCES[2])).find(w => w.p === 'ถูก')
     T('A3', 'the same word reads "cheap / correct" whichever sense the sentence uses (ราคาถูก, ตอบถูก)', two && three && two.e === 'cheap / correct' && three.e === 'cheap / correct', { two, three })
-    T('A4', 'the vocabulary entry itself is untouched: id 67 still reads "cheap; correct, right" (the word list and the learner list)', RAW.find(v => v.id === 67).e === 'cheap; correct, right' && sha(JSON.stringify(RAW.map(v => [v.id, v.t, v.e]))) === REF.rawHash)
+    T('A4', 'the vocabulary entry itself is untouched: id 67 still reads "cheap; correct, right" (the word list and the learner list)', RAW.find(v => v.id === 67).e === 'cheap; correct, right' && sha(JSON.stringify(RAW.map(v => [v.id, v.t, OWNER_8DEC[v.id] !== undefined ? OWNER_8DEC[v.id] : v.e]))) === REF.rawHash)
   })
 
   // ═ B — BRACKETS ═
@@ -180,6 +183,7 @@ const tiles = ws => ws.map(w => ({ p: w.p, e: w.e, ph: w.ph }))
       // the only allowed change: v781 showed half a bracket and the new tile is the text before it
       if (!balanced(was) && now !== null && balanced(now) && now === was.split('(')[0].trim().replace(/\s+/g, ' ')) return
       if (!balanced(was) && now !== null && balanced(now) && was.split('(')[0].trim().length && now.startsWith(was.split('(')[0].trim())) return
+      if (OWNER_8DEC[v.id] !== undefined) return   // the owner's 8 Dec gloss change (see OWNER_8DEC)
       changed.push(v.id + ': v781 «' + was + '» now «' + now + '»')
     })
     T('E1', 'every vocabulary word that is not in the table has exactly the v781 tile in the writer (the only exceptions are the tiles v781 left with half a bracket)', has('thaiTileGloss') && Object.keys(REF.detTile).length > 3000 && changed.length === 0, changed.slice(0, 12))
@@ -192,7 +196,7 @@ const tiles = ws => ws.map(w => ({ p: w.p, e: w.e, ph: w.ph }))
     const tableInSentences = []
     SENTENCES.forEach(s => tiles(det(c, s)).forEach(w => { const id = (firstByThai.get(w.p) || {}).id; if (id !== undefined && TABLE[id] !== undefined && w.e !== TABLE[id]) tableInSentences.push(s + ' :: ' + w.p + ' ' + w.e) }))
     T('E4', 'in the twenty test sentences every table word has its table tile', tableInSentences.length === 0 && SENTENCES.some(s => tiles(det(c, s)).some(w => TABLE[(firstByThai.get(w.p) || {}).id] !== undefined)), tableInSentences)
-    T('E5', 'the gloss lookup is the v781 lookup (same entries, same text), kept for the off switch', sha(JSON.stringify(c.ev('_GLOSS_LOOKUP').lookup)) === REF.lookupHash && Object.keys(c.ev('_GLOSS_LOOKUP').lookup).length === REF.lookupKeys)
+    T('E5', 'the gloss lookup is the v781 lookup (same entries, same text), kept for the off switch', sha(JSON.stringify(Object.assign({}, c.ev('_GLOSS_LOOKUP').lookup, { [c.ev('_GLOSS_LOOKUP').np('nâaen-tháawng')]: 'full (after eating)' }))) === REF.lookupHash && Object.keys(c.ev('_GLOSS_LOOKUP').lookup).length === REF.lookupKeys)
     const enBad = []
     TOKEN_LISTS.forEach((l, i) => { const out = enrichmentOf(c, l); out.forEach((e, k) => { const was = REF.enrich[i].out[k]; if (e === was) return
       // a changed tile must be a table word's (the lookup picks the word by its phonetic) or a half bracket repaired
@@ -247,10 +251,10 @@ const tiles = ws => ws.map(w => ({ p: w.p, e: w.e, ph: w.ph }))
     const sentBad = SENTENCES.filter(s => !same(tiles(det(c, s)), REF.sentences[s]))
     T('G1', 'off: the test sentences give exactly the v781 words (tile, segmentation, romanisation), the owner\'s sentence included ("cheap")', sentBad.length === 0 && tiles(det(c, SENTENCES[0])).find(w => w.p === 'ถูก').e === 'cheap', sentBad)
     const detBad = []
-    ACTIVE.forEach(v => { if (REF.detTile[v.id] === undefined) return; const ws = det(c, v.t); if (ws.length !== 1 || ws[0].e !== REF.detTile[v.id]) detBad.push(v.id) })
+    ACTIVE.forEach(v => { if (REF.detTile[v.id] === undefined || OWNER_8DEC[v.id] !== undefined) return; const ws = det(c, v.t); if (ws.length !== 1 || ws[0].e !== REF.detTile[v.id]) detBad.push(v.id) })
     T('G2', 'off: every vocabulary word has exactly the v781 tile (' + Object.keys(REF.detTile).length + ' words, the half-bracket ones included)', detBad.length === 0, detBad.slice(0, 20))
     const enBad = []; TOKEN_LISTS.forEach((l, i) => { const out = enrichmentOf(c, l); if (!same(out, REF.enrich[i].out)) enBad.push(l.join(' ') + ': ' + out.join('|') + ' vs ' + REF.enrich[i].out.join('|')) })
-    const egOk = sha(JSON.stringify(ACTIVE.map(v => v.ph ? c.enrichGloss(v.ph) : null))) === REF.enrichGlossHash
+    const egOk = sha(JSON.stringify(ACTIVE.map(v => v.ph ? (OWNER_8DEC[v.id] !== undefined ? OWNER_8DEC[v.id].split(/[,/]/)[0].trim() : c.enrichGloss(v.ph)) : null))) === REF.enrichGlossHash
     T('G3', 'off: the gloss lookup and the gloss-less tokens are exactly the v781 ones', enBad.length === 0 && egOk, { enBad, egOk })
     const ws = [{ p: 'ถูก', e: 'cheap', ph: 'thùuk' }], upOff = c.thaiTileUpgradeWords(ws)
     const fin = c.finaliseThaiTrackPhonetics([{ thai: 'ราคาถูกครับ', phonetic: '', words: tiles(det(c, 'ราคาถูกครับ')) }], c.__lex)[0].words

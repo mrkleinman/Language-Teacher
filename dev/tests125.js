@@ -66,7 +66,7 @@ T('C4', 'a word that only MENTIONS "formal" in its note but is not formal gets n
 c.thaiFormalRegisterSetEnabled(false)
 const hash = s => crypto.createHash('sha1').update(s).digest('hex').slice(0, 10)
 const bad = []
-// 8 Dec — แน่นท้อง (265) and its neighbour แน่น (1185) were reworded by the owner ("bloated, stuffed", not "full") AFTER this reference was recorded: their prompt text is the new one on purpose (tests126 pins it)
+// later owner change — แน่นท้อง (265) and its neighbour แน่น (1185) were reworded by the owner ("bloated, stuffed", not "full") AFTER this reference was recorded: their prompt text is the new one on purpose (tests126 pins it)
 const OWNER_8DEC_IDS = new Set([265, 1185])
 live.forEach(d => { if (OWNER_8DEC_IDS.has(d.id)) return; const i = info(d.id); if (hash(JSON.stringify([i.targetGloss, i.targetSense, i.targetUsageNote, i.targetNotSense])) !== REF.hashes[d.id]) bad.push(d.id) })
 T('D1', 'switch off: the prompt sense (gloss, sense, usage note, not-sense) of all ' + live.length + ' bank words is byte-for-byte the v782 text', live.length === REF.count && bad.length === 0, bad.slice(0, 20))
@@ -98,6 +98,6 @@ const DATE = /\b(19|20)\d\d[-\/.]\d{1,2}[-\/.]\d{1,2}\b|\b\d{1,2}(st|nd|rd|th)?\
 T('F3', 'the register table block exists in tt.jsx and has no hard-coded calendar date (and no clock call)', block.length > 2000 && !DATE.test(block), DATE.exec(block))
 T('F4', 'this suite has no hard-coded calendar date either', !DATE.test(fs.readFileSync(__filename, 'utf8').replace(/const DATE = .*\n/, '')))
 T('F5', 'the table block touches no word list code: no mention of thaiDeterministicWords, _GLOSS_LOOKUP, enrichWordsWithCompounds', block.length > 0 && !/thaiDeterministicWords|_GLOSS_LOOKUP|enrichWordsWithCompounds/.test(block))
-T('F6', 'the glosses are not changed, so THAI_GLOSS_CORRECTIONS still has exactly its v781 / v782 entries (852, 1090, 1134, and 265 added by the owner on 8 Dec: แน่นท้อง bloated)', JSON.stringify(Object.keys(c.ev('THAI_GLOSS_CORRECTIONS')).map(Number).sort((a, b) => a - b)) === '[265,852,1090,1134]')
+T('F6', 'the glosses are not changed, so THAI_GLOSS_CORRECTIONS still has exactly its v781 / v782 entries (852, 1090, 1134, and 265 added by the owner later: แน่นท้อง bloated)', JSON.stringify(Object.keys(c.ev('THAI_GLOSS_CORRECTIONS')).map(Number).sort((a, b) => a - b)) === '[265,852,1090,1134]')
 console.log(fails ? '\n' + fails + ' of ' + n + ' FAILED' : 'all passed (' + n + ' checks)')
 process.exit(fails ? 1 : 0)

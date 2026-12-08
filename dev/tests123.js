@@ -53,6 +53,7 @@ T('D3', 'switch off: the tile constants in the source are the v781 literals', JS
 c.tileFontSetEnabled(true)
 T('D4', 'switch back on: the Thai sizes return', c.ev('tileFont')(OLD_JA).sound.fontSize === 20)
 // ═ E ═
-T('E1', 'the tile text is untouched: Japanese still shows s.romaji and s.english; Mandarin / Cantonese still show s.surface, s.pinyin, s.english; the punctuation filter for Mandarin / Cantonese is kept', /\{s\.romaji \|\| ''\}/.test(jaBlock) && /\{s\.english \|\| ''\}/.test(jaBlock) && /\{s\.surface\}/.test(zhBlock) && /\{s\.pinyin \|\| ''\}/.test(zhBlock) && /\{s\.english \|\| ''\}/.test(zhBlock) && /segments\.filter\(s => s\.type !== 'punct'\)/.test(zhBlock))
+// owner's change (Japanese word tiles show both meanings, tests127): the Japanese tile text is now {jaTileDisplay(s)}, which returns s.english itself unless the tile is exactly the old rule's text for a known word; the old expression is still accepted
+T('E1', 'the tile text is untouched: Japanese still shows s.romaji and s.english (through jaTileDisplay(s) since tests127); Mandarin / Cantonese still show s.surface, s.pinyin, s.english; the punctuation filter for Mandarin / Cantonese is kept', /\{s\.romaji \|\| ''\}/.test(jaBlock) && (/\{s\.english \|\| ''\}/.test(jaBlock) || /\{jaTileDisplay\(s\)\}/.test(jaBlock)) && /\{s\.surface\}/.test(zhBlock) && /\{s\.pinyin \|\| ''\}/.test(zhBlock) && /\{s\.english \|\| ''\}/.test(zhBlock) && /segments\.filter\(s => s\.type !== 'punct'\)/.test(zhBlock))
 console.log(fails ? '\n' + fails + ' of ' + n + ' FAILED' : 'all passed (' + n + ' checks)')
 process.exit(fails ? 1 : 0)

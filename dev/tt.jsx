@@ -317,6 +317,238 @@ const LANGUAGE_TOPICS = Object.freeze({
 
 
 // ══════════════════════════════════════════════════════════════════════════════ — Noob Season One (ThaiPod101 Absolute Beginner S1, Lessons 1-25)
+// ══ v782 — THE WORD TILE SHOWS BOTH MEANINGS (the owner, from a screenshot of the Thai player: ผมกลัวจะลงไม่ถูกสถานีครับ, "I'm afraid I'll get off at the wrong station", where thùuk read "cheap") ═════════════
+// "in these situations can you put thuuk cheap/correct? can you check all vocab for these instances and correct them too."
+// The little word-by-word tiles under the romanisation (the "Repeat aloud" screen) are made from the word's vocabulary gloss by keeping only its FIRST part: the Thai writer (thaiDeterministicWords) cuts at ; or /,
+// the gloss lookup (_GLOSS_LOOKUP, which fills tiles that have no gloss) cuts at , or /. A word with two everyday meanings (ถูก "cheap; correct, right") therefore showed one, and a cut inside a bracket left half a
+// bracket ("to be (identity"). Two things fix it, behind one switch (thaiTileGlossSetEnabled, on; off = the v781 tiles exactly):
+//   1. THAI_TILE_GLOSS — a reviewed table, vocabulary id -> the short text the tile shows (the two main meanings joined with " / ", the taught meaning first). Every Thai vocabulary entry whose gloss has more than one part was
+//      read one by one (dev/reports/thai-tile-gloss-review.md); the table holds only the words whose parts are different meanings (or whose first part is a wrong cut), not the ones that are synonyms. The vocabulary entries
+//      themselves (RAW_VOCAB, the word list, the learner list) are not touched.
+//   2. thaiTileGloss(gloss, id, how) — the ONE place a vocabulary gloss becomes a tile: the table text when the word has one; otherwise the v781 first part, with one repair: a cut is never made inside a bracket.
+// Where it is used: thaiDeterministicWords (the Thai writer), _GLOSS_LOOKUP / enrichWordsWithCompounds / enrichGloss (tiles with no gloss), and — for tiles that were already written (by the model, by an older build, saved in
+// a track) — thaiTileUpgradeWords: a tile that is EXACTLY the text the old rule makes for a word that can be identified for certain is replaced by the table text; any other text is never touched. It is called at the end
+// of every generated Thai track (finaliseThaiTrackPhonetics, the one place they all pass) and by the Player when it shows a track (saved tracks are not changed).
+const THAI_TILE_GLOSS = Object.freeze({
+  29:   'too / with',                 // ด้วย  «too / also; with (by means of)»
+  32:   'at / that',                  // ที่  [+] «at»
+  38:   'to be / know how to',        // เป็น  [note] «to be (identity / role)»
+  39:   'can / get',                  // ได้  «can / be able to; get»
+  58:   'give / for',                 // ให้  [+] «give»
+  67:   'cheap / correct',            // ถูก  «cheap; correct, right»
+  76:   'cool / evening',             // เย็น  [note] «cool, cold»
+  186:  'in a moment / wait',         // เดี๋ยว  «in a moment; wait (a sec)»
+  204:  'just right / happen to',     // พอดี  «just right, fits exactly; happen to»
+  212:  'right now / these days',     // เดี๋ยวนี้  «right now; these days»
+  244:  'some / what else',           // บ้าง  «some; (in questions) what / who else»
+  245:  'no / empty',                 // เปล่า  «no (not really); plain, empty»
+  277:  'quit / break up',            // เลิก  «quit, stop (a habit); break up; finish (work)»
+  341:  'she / you (close)',          // เธอ  «she; you (close / intimate)»
+  363:  'mouse / I (girl, kid)',      // หนู  «mouse / rat; I (girl or child speaking)»
+  402:  'broken / lose, spend',       // เสีย  «broken; spoiled; to lose / spend»
+  424:  'reach / to, until',          // ถึง  «reach, arrive at; to / until»
+  446:  'go out with / befriend',     // คบ  «go out with; be friends with»
+  464:  'animal/item classifier',     // ตัว  [fix] «classifier for animals/things»
+  470:  'a bit / please',             // หน่อย  «a bit; (softener) please»
+  471:  'close / turn off',           // ปิด  [+] «close, shut»
+  504:  'movie / skin, leather',      // หนัง  «movie; skin, leather»
+  518:  'set / outfit',               // ชุด  «set / outfit»
+  520:  'wear / put in',              // ใส่  [+] «wear / put on»
+  527:  'part / as for',              // ส่วน  «part, portion; as for (topic)»
+  551:  'after / back',               // หลัง  «after / back»
+  592:  'respect / follow faith',     // นับถือ  «respect; follow (a religion)»
+  614:  'grandchild / niece',         // หลาน  «grandchild; niece, nephew»
+  620:  'guava / Westerner',          // ฝรั่ง  «guava; Westerner»
+  638:  'leave with / deposit',       // ฝาก  «leave (with someone), entrust; deposit»
+  642:  'go up / get on',             // ขึ้น  «go up, rise; get on (a vehicle)»
+  646:  'kind / like (this)',         // แบบ  «kind, type; like (this / that)»
+  660:  'story / matter',             // เรื่อง  «story; matter, topic; about»
+  703:  'new / again',                // ใหม่  «new; again»
+  709:  'the same / too',             // เหมือนกัน  «the same; too / as well»
+  734:  'thing / of',                 // ของ  «thing(s); of (possession)»
+  758:  'face / front',               // หน้า  «face; front; next (time)»
+  798:  'around / row, line',         // แถว  «around (an area); row, line»
+  799:  'in advance / keep',          // ไว้  «(do) in advance; keep, put; leave (somewhere)»
+  802:  'famous / loud',              // ดัง  «famous; loud»
+  820:  'still / yet',                // ยัง  «still; yet»
+  833:  'more / again',               // อีก  «more; again; another»
+  848:  'down / get off',             // ลง  [+] «down»
+  867:  'in time / catch up',         // ทัน  «in time; catch up with»
+  868:  'work / event, party',        // งาน  «work; event, festival, party»
+  870:  'week / sun',                 // อาทิตย์  «week (casual); sun»
+  878:  'already / and then',         // แล้ว  «already; and then»
+  880:  'free / vacant',              // ว่าง  «free (not busy); vacant»
+  901:  'prone to / excrement',       // ขี้  «(prefix: prone to) -ish; excrement»
+  904:  'separately / actually',      // ต่างหาก  «separately; actually, rather (contradicting)»
+  911:  'add / ad',                   // แอด  «add (someone online); ad»
+  923:  'recommend / introduce',      // แนะนำ  «recommend; introduce»
+  946:  'be hit / get (bad)',         // โดน  «be hit; get (something bad)»
+  964:  'yes/no question',            // ป๊ะ  [fix] «casual yes / no question particle»
+  975:  'disappear / recover',        // หาย  «disappear; be lost; recover (from illness)»
+  979:  'straight / exactly',         // ตรง  «straight; exactly»
+  987:  'gradually / (not) very',     // ค่อย  «gradually; gently; (not) very»
+  1004: 'raise / treat',              // เลี้ยง  «raise, look after; treat (pay for someone)»
+  1023: 'lose / be allergic to',      // แพ้  «lose, be defeated; be allergic to»
+  1051: 'left over / stay over',      // ค้าง  «be left over, stuck; stay overnight»
+  1088: 'about, around',              // ประมาณ  [fix] «about, around,»
+  1091: 'take leave / goodbye',       // ลา  «take leave; say goodbye»
+  1100: 'dim / preoccupied',          // มัว  «dim, blurry; be preoccupied»
+  1105: 'miss / get wrong',           // พลาด  «miss (out); get wrong»
+  1133: 'figure / mannequin',         // หุ่น  «figure, body shape; mannequin, puppet»
+  1138: 'to pick / excellent',        // เด็ด  «to pick; excellent»
+  1149: 'technician, artisan',        // ช่าง  [fix] «technician, artisan,»
+  1152: 'centre / zero',              // ศูนย์  «centre; zero»
+  1162: 'favourite / please',         // โปรด  «favourite; please (formal, on signs)»
+  1193: 'lack / be torn',             // ขาด  «lack, be missing; be torn or cut»
+  1198: 'morning / early',            // เช้า  «morning; early»
+  1212: 'until / poor',               // จน  «until; poor»
+  1248: 'neat / done, all set',       // เรียบร้อย  «neat, tidy; done, all set»
+  1257: 'grow up / big',              // โต  «grow (up); big»
+  1259: 'practise / behave',          // ปฏิบัติ  «practise, carry out; behave»
+  1295: 'model / simulate',           // จำลอง  «model, replica; simulate»
+  1312: 'distance / period',          // ระยะ  «distance; period, phase»
+  1330: 'intend / pay attention',     // ตั้งใจ  «intend; pay attention, be determined»
+  1363: 'agent / substitute',         // ตัวแทน  «representative, agent; substitute»
+  1431: 'lift / a round (fight)',     // ยก  «lift; a round (of a fight)»
+  1434: 'keep / pick up',             // เก็บ  [+] «keep/put away»
+  1435: 'throw away / abandon',       // ทิ้ง  «throw away; leave behind»
+  1473: 'light / electricity',        // ไฟ  «light/electricity»
+  1484: 'aunt / older woman',         // ป้า  «aunt/older woman»
+  1485: 'uncle / older man',          // ลุง  «uncle/older man»
+  1486: 'mum\'s younger sibling',     // น้า  [fix] «younger maternal aunt/uncle»
+  1487: 'dad\'s younger sibling',     // อา  [fix] «younger paternal aunt/uncle»
+  1488: 'comfortable / well',         // สบาย  «comfortable/well»
+  1493: 'contradict / reassure',      // หรอก  «contradicting/assuring particle»
+  1540: 'park / stop',                // จอด  «park/stop»
+  1544: 'sign / stop',                // ป้าย  «sign/stop»
+  1563: 'shrine / court',             // ศาล  «shrine/court»
+  1570: 'stomach / pregnant',         // ท้อง  [+] «stomach/belly»
+  1577: 'can\'t / didn\'t',           // ไม่ได้  «can't / didn't»
+  1587: 'before / first',             // ก่อน  «before / first»
+  1588: 'open / turn on',             // เปิด  «open / turn on»
+  1589: 'sleep / lie down',           // นอน  «sleep / lie down»
+  1597: 'light / gentle',             // เบา  «light / gentle»
+  1611: 'follow / according to',      // ตาม  «follow / according to»
+  1616: 'sometimes / maybe',          // บางที  «sometimes / maybe»
+  6001: 'way / kind',                 // อย่าง  «way / kind / like»
+  6002: 'all / both',                 // ทั้ง  «all / both»
+  6004: 'group / plural marker',      // พวก  «group / plural marker»
+  6014: 'sound / voice',              // เสียง  «sound / voice»
+  6028: 'mirror / glass',             // กระจก  «mirror / glass»
+  6063: 'specific / only',            // เฉพาะ  «specific / only»
+  6075: 'return / night',             // คืน  [+] «return / give back»
+  6087: 'divide / share',             // แบ่ง  «divide / share»
+  6090: 'mop / rub',                  // ถู  «mop / rub»
+  6095: 'type / print',               // พิมพ์  «type / print»
+  6106: 'soft / weak',                // อ่อน  «soft / weak / mild»
+  6116: 'cooked / ripe',              // สุก  «cooked / ripe»
+  6117: 'strong / healthy',           // แข็งแรง  «strong / healthy»
+  6121: 'floor / surface',            // พื้น  «floor / surface»
+  6139: 'adult / elder',              // ผู้ใหญ่  «adult / elder»
+  6159: 'nearby / similar',           // ใกล้เคียง  «nearby / similar»
+  6165: 'warn / remind',              // เตือน  «warn / remind»
+  6192: 'go out / travel',            // เที่ยว  «go out / travel»
+  6202: 'cleaner / homemaker',        // แม่บ้าน  «housekeeper / cleaner / homemaker»
+  6220: 'refund money',               // คืนเงิน  [fix] «return/refund money»
+  6244: 'beans / nuts',               // ถั่ว  «beans / nuts»
+  6271: 'public hospital',            // โรงพยาบาลรัฐ  [fix] «public/government hospital»
+  6284: 'arrange / appointment',      // นัดหมาย  «arrange / appointment»
+  6285: 'postpone / move',            // เลื่อน  «postpone / move»
+  6323: 'landlord / homeowner',       // เจ้าของบ้าน  «landlord / homeowner»
+  6340: 'condo juristic office',      // นิติบุคคล  [fix] «condo/building juristic office»
+  6341: 'common-area fee',            // ค่าส่วนกลาง  [fix] «common-area / maintenance fee»
+  6377: 'sticky / chewy',             // เหนียว  «sticky / chewy»
+  6386: 'greet / message',            // ทัก  «greet / message someone»
+  6504: 'outline / frame',            // โครงร่าง  «outline / frame»
+  6625: '1st class / 1st floor',      // ชั้นหนึ่ง  «first class / first floor»
+  6643: 'hold / seize',               // ยึด  «hold / seize»
+  6676: 'chapter / role',             // บท  «chapter / role / passage»
+  6722: 'England / English',          // อังกฤษ  «England / English»
+  6831: 'move in / bless home',       // ขึ้นบ้านใหม่  [fix] «move into / bless a new home»
+  6918: 'checkpoint / toll gate',     // ด่าน  «checkpoint / toll gate»
+  7027: 'cause / incident',           // เหตุ  «cause / incident»
+  7071: 'read one\'s fortune',        // ดูดวง  [fix] «have/read one's fortune»
+  7078: 'realise / feel remorse',     // สำนึก  «realise / feel remorse»
+  7140: 'wet / organic waste',        // ขยะเปียก  [fix] «organic/wet waste»
+  7173: 'chronic condition',          // โรคประจำตัว  [fix] «chronic/pre-existing condition»
+  7207: 'generous / open-minded',     // ใจกว้าง  «generous / open-minded»
+  7230: 'T-junction',                 // สามแยก  [fix] «T/three-way junction»
+  7346: 'property / qualification',   // คุณสมบัติ  «property / qualification»
+  7439: 'save face',                  // รักษาหน้า  [fix] «save/maintain face»
+  7509: 'post a status',              // ตั้งสถานะ  [fix] «post/set a status»
+})
+let _thaiTileOn = true
+function thaiTileGlossSetEnabled(on) { _thaiTileOn = on !== false }
+function thaiTileGlossOn() { return _thaiTileOn }
+// the part of a gloss before its first separator that is NOT inside a bracket
+function _thaiGlossFirstPart(g, seps) {
+  let depth = 0
+  for (let i = 0; i < g.length; i++) {
+    const ch = g[i]
+    if (ch === '(') depth++
+    else if (ch === ')') { if (depth > 0) depth-- }
+    else if (depth === 0 && seps.indexOf(ch) >= 0) return g.slice(0, i)
+  }
+  return g
+}
+const _thaiBracketsBalanced = s => (String(s).match(/\(/g) || []).length === (String(s).match(/\)/g) || []).length
+// how = 'det' (the Thai writer: cut at ; or /, brackets taken out) or 'lookup' (the gloss lookup: cut at , or /, brackets kept). id = the vocabulary id of the word when it is known.
+function thaiTileGloss(gloss, id, how) {
+  const g = gloss == null ? '' : String(gloss), lookup = how === 'lookup'
+  const v781 = lookup ? g.split(/[,/]/)[0].trim() : g.split(/[;/]/)[0].replace(/\(.*?\)/g, '').trim()
+  if (!_thaiTileOn) return v781
+  if (id != null && THAI_TILE_GLOSS[id] !== undefined) return THAI_TILE_GLOSS[id]
+  if (_thaiBracketsBalanced(v781)) return v781
+  const first = _thaiGlossFirstPart(g, lookup ? ',/' : ';/')   // the v781 cut fell inside a bracket: cut at the first separator outside every bracket
+  return (lookup ? first : first.replace(/\(.*?\)/g, '')).replace(/\s+/g, ' ').replace(/\s+([?!.,])/g, '$1').trim()
+}
+// the texts the OLD rule makes for a vocabulary entry (v781: the writer's and the lookup's)
+function _thaiTileOldTexts(gloss) { const g = String(gloss || ''); return [g.split(/[;/]/)[0].replace(/\(.*?\)/g, '').trim(), g.split(/[,/]/)[0].trim()] }
+let _thaiTileIdx = null
+function _thaiTileIndex() {
+  if (_thaiTileIdx) return _thaiTileIdx
+  const byThai = new Map(), byId = new Map(), keyCount = new Map(), keyId = new Map()
+  RAW_VOCAB.forEach(d => {
+    if (!d || d.dup) return
+    byId.set(d.id, d)
+    if (d.t && !byThai.has(d.t)) byThai.set(d.t, d)
+    const k = _GLOSS_LOOKUP.np(d.ph || d.phonetic || '')
+    if (k) { keyCount.set(k, (keyCount.get(k) || 0) + 1); keyId.set(k, d.id) }
+  })
+  return (_thaiTileIdx = { byThai, byId, keyCount, keyId })
+}
+// the vocabulary id of the word a stored tile belongs to, or null when that cannot be known for certain: by its Thai script (the first row of that Thai word, the one the writer uses), or — for a romanised token — only
+// when exactly ONE word of the whole vocabulary has that phonetic key (mài / mâi / māi … share a key, so they are never identified)
+function _thaiTileWordId(w) {
+  const x = _thaiTileIndex(), p = String((w && (w.p || w.thai)) || '')
+  if (!p) return null
+  if (/[\u0E00-\u0E7F]/.test(p)) { const d = x.byThai.get(p); return d ? d.id : null }
+  const k = _GLOSS_LOOKUP.np(p)
+  return k && x.keyCount.get(k) === 1 ? x.keyId.get(k) : null
+}
+// the table text of the word a stored word is (identified for certain), or '' — used where a tile is written from a short table of its own (the local pre-fill in fillMissingGlossesForTrack)
+function thaiTileTableText(w) {
+  if (!_thaiTileOn) return ''
+  const id = _thaiTileWordId(w)
+  return id != null && THAI_TILE_GLOSS[id] !== undefined ? THAI_TILE_GLOSS[id] : ''
+}
+// a word list whose tiles are upgraded: a tile that is exactly the old rule's text for a word that is in the table becomes the table text; everything else (a different text, an unknown word) is left alone; the list that
+// comes in is never changed (a new list comes back, or the same list when nothing needs to change)
+function thaiTileUpgradeWords(words) {
+  if (!_thaiTileOn || !Array.isArray(words)) return words
+  let out = null
+  words.forEach((w, i) => {
+    if (!w || typeof w.e !== 'string' || !w.e) return
+    const id = _thaiTileWordId(w)
+    if (id == null) return
+    const tt = THAI_TILE_GLOSS[id]
+    if (tt === undefined || w.e === tt) return
+    if (!_thaiTileOldTexts(_thaiTileIndex().byId.get(id).e).includes(w.e)) return
+    if (!out) out = words.slice()
+    out[i] = { ...w, e: tt }
+  })
+  return out || words
+}
 // ── Full-vocab gloss enricher (fills missing gloss dots from all 861 words) ──
 const _GLOSS_LOOKUP = (() => {
   const np = s => (s||'').toLowerCase().replace(/[-,.!?]/g,'')
@@ -325,24 +557,27 @@ const _GLOSS_LOOKUP = (() => {
     .replace(/[əɘ]/g,'a').replace(/ɔ/g,'o').replace(/ɯ/g,'u').replace(/ŋ/g,'ng').replace(/[ʔː]/g,'')
     .trim()
   const m = {}
-  const compounds = []   // [{tokens:[normalized], gloss, len}]
+  const raw = {}, ids = {}   // v782: the entry's whole gloss and its id, per key (the word the lookup picks): thaiTileGloss makes the tile from them when it is used
+  const compounds = []   // [{tokens:[normalized], gloss, len, raw, id}]
   RAW_VOCAB.forEach(v => {
     if (v.dup) return   // suppressed duplicate — its junk data must not shadow the keeper
     const ph = np(v.ph || v.phonetic || '')
     const e = ((v.e || v.english || '').split(/[,/]/)[0]).trim()
     if (!ph || !e) return
-    m[ph] = e
+    m[ph] = e; raw[ph] = (v.e || v.english || ''); ids[ph] = v.id
     // Build compound lookup for multi-syllable words (hyphen-separated)
     const rawPh = (v.ph || v.phonetic || '')
     const parts = rawPh.split('-')
     if (parts.length >= 2) {
-      compounds.push({ tokens: parts.map(p => np(p)), gloss: e, len: parts.length })
+      compounds.push({ tokens: parts.map(p => np(p)), gloss: e, len: parts.length, raw: (v.e || v.english || ''), id: v.id })
     }
   })
   // Sort longest compounds first so we prefer longer matches
   compounds.sort((a, b) => b.len - a.len)
-  return { lookup: m, np, compounds }
+  return { lookup: m, np, compounds, raw, ids }
 })()
+// the tile for a lookup key (a normalised phonetic): the table text of the word the lookup picked, else the v781 text (v782: no half bracket)
+function _glossTile(k) { const L = _GLOSS_LOOKUP; return L.lookup[k] ? thaiTileGloss(L.raw[k], L.ids[k], 'lookup') : '' }
 
 // Enrich a words array using compound-first matching to avoid wrong single-token glosses
 // (e.g. mái in ดอกไม้ should not be glossed as "question particle")
@@ -355,7 +590,7 @@ function enrichWordsWithCompounds(words) {
   for (let i = 0; i < result.length; i++) {
     if (!result[i].e && (result[i].p || '').includes('-')) {
       const fullNorm = np(result[i].p)
-      if (lookup[fullNorm]) result[i].e = lookup[fullNorm]
+      if (lookup[fullNorm]) result[i].e = _glossTile(fullNorm)
     }
   }
 
@@ -370,7 +605,7 @@ function enrichWordsWithCompounds(words) {
         if (toks[i + j] !== comp.tokens[j]) { match = false; break }
       }
       if (match) {
-        if (!result[i].e) result[i].e = comp.gloss
+        if (!result[i].e) result[i].e = thaiTileGloss(comp.raw, comp.id, 'lookup')
         for (let j = 1; j < comp.len; j++) {
           claimed[i + j] = true
           if (!result[i + j].e) result[i + j].e = ''
@@ -397,13 +632,13 @@ function enrichWordsWithCompounds(words) {
       // First try common unambiguous words
       if (COMMON[norm]) { result[i].e = COMMON[norm]; continue }
       // Then try vocab lookup — but only for longer normalised phonetics (5+ chars)
-      if (norm.length >= 5 && lookup[norm]) result[i].e = lookup[norm]
+      if (norm.length >= 5 && lookup[norm]) result[i].e = _glossTile(norm)
     }
   }
   return result
 }
 
-function enrichGloss(p) { if (!p) return ''; const k = _GLOSS_LOOKUP.np(p); return _GLOSS_LOOKUP.lookup[k] || '' }
+function enrichGloss(p) { if (!p) return ''; const k = _GLOSS_LOOKUP.np(p); return _glossTile(k) }
 
 // AI fill — sends batches of pairs with empty glosses to the model for completion
 async function fillMissingGlossesForTrack(pairs, apiKey, model, onLog) {
@@ -526,7 +761,7 @@ async function fillMissingGlossesForTrack(pairs, apiKey, model, onLog) {
       if (w.e) return w  // already has gloss
       // Check Thai text in p, romanization in p, or romanization in ph
       const gloss = THAI_GLOSS[w.p] || THAI_GLOSS[w.ph] || THAI_GLOSS[(w.ph||'').replace(/[.]/g,'')]
-      return gloss ? { ...w, e: gloss } : w
+      return gloss ? { ...w, e: thaiTileTableText(w) || gloss } : w   // v782: a word of THAI_TILE_GLOSS shows its table text here too
     })
     return ws.some((w, i) => w !== p.words[i]) ? { ...p, words: ws } : p
   })  // double-conversion artifacts from old fixIPAPhonetic
@@ -24892,7 +25127,7 @@ function finaliseThaiTrackPhonetics(pairs, lex, onLog) {
         }
         if (!took) { if (w2[i].ph) parts.push(w2[i]._phSrc === 'canonical' ? thaiPhraseReadingSplit(w2[i].p || w2[i].thai, w2[i].ph, lex) : w2[i].ph); i++ }
       }
-      q.words = w2
+      q.words = thaiTileUpgradeWords(w2)   // v782: the ONE place every generated Thai track passes at the end — a tile the model (or an older build) wrote that is exactly the old rule's text becomes the table text (see THAI_TILE_GLOSS)
       q.phonetic = parts.join(' ').replace(/\s+/g, ' ').trim()
       q._phoneticSource = w2.some(w => w._phSrc === 'derived' && /[\u0E00-\u0E7F]/.test(w.p || w.thai)) ? 'mixed' : 'canonical'
     } else {
@@ -35324,15 +35559,16 @@ function thaiTargetConceptPresent(target, sentence, vocab) {
 function thaiTargetPresent(text, surface, vocab) { return thaiTargetConceptPresent(surface, text, vocab).present }
 // Deterministic words for a Thai sentence (segmentation first; AI only for leftovers).
 function thaiDeterministicWords(thai, vocab, lex, sceneNames) {
-  const byThai = new Map()
-  ;(sceneNames || []).forEach(n => { if (n && n.surface) byThai.set(n.surface, n.en || '(name)') })
-  ;(typeof RAW_VOCAB !== 'undefined' ? RAW_VOCAB : []).forEach(d => { if (d && d.t && !byThai.has(d.t) && !d.dup) byThai.set(d.t, d.e || '') })
-  ;(vocab || []).forEach(w => { const th = w && (w.thai || w.t); if (th && !byThai.has(th)) byThai.set(th, w.english || w.e || '') })
+  const byThai = new Map()   // Thai -> { g: the gloss, id: the vocabulary id (null for a scene name) }; v782: the tile is made by thaiTileGloss (the table text when the word has one)
+  ;(sceneNames || []).forEach(n => { if (n && n.surface) byThai.set(n.surface, { g: n.en || '(name)', id: null }) })
+  ;(typeof RAW_VOCAB !== 'undefined' ? RAW_VOCAB : []).forEach(d => { if (d && d.t && !byThai.has(d.t) && !d.dup) byThai.set(d.t, { g: d.e || '', id: d.id }) })
+  ;(vocab || []).forEach(w => { const th = w && (w.thai || w.t); if (th && !byThai.has(th)) byThai.set(th, { g: w.english || w.e || '', id: w.id }) })
   const spans = segmentThaiWithDiagnostics(String(thai || ''), vocab || [], null, Object.keys(typeof THAI_FUNCTION_PHONETICS !== 'undefined' ? THAI_FUNCTION_PHONETICS : {}).concat((sceneNames || []).map(n => n.surface)), true)
   const unknown = spans.filter(x => x.unknown).map(x => x.matchedSpan)
   const words = spans.map(x => {
     const p = x.matchedSpan
-    const gl = String(byThai.get(p) || enrichGloss(p) || '').split(/[;/]/)[0].replace(/\(.*?\)/g, '').trim()
+    const ent = byThai.get(p), k = _GLOSS_LOOKUP.np(p)
+    const gl = ent && ent.g ? thaiTileGloss(ent.g, ent.id, 'det') : _GLOSS_LOOKUP.lookup[k] ? thaiTileGloss(_GLOSS_LOOKUP.lookup[k], _GLOSS_LOOKUP.ids[k], 'det') : ''
     return { p, e: gl || (THAI_PARTICLE_GLOSS[p] || ''), ph: (lex && lex.get(p)) || '' }
   })
   return { words, unknown }
@@ -48139,7 +48375,7 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
                 )}
               </div>
             ) : pair.words && pair.words.length > 0 ? (() => {
-              const enriched = enrichWordsWithCompounds(pair.words)
+              const enriched = thaiTileUpgradeWords(enrichWordsWithCompounds(pair.words))   // v782: a saved tile that is exactly the old rule's text for a word in THAI_TILE_GLOSS shows the table text (nothing stored is changed)
               // Fix 14: merge consecutive gam+lang into single กำลัง token
               const merged = []
               for (let wi = 0; wi < enriched.length; wi++) {

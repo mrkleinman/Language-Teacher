@@ -506,9 +506,12 @@ async function thaiGenerator(o) {
       const bad = []
       for (const lang of LANGS) for (const mode of ['daily', 'revision']) {
         const R = REF.plans[lang][mode], slots = mode === 'daily' ? R.none : null
-        if (tdig(first[lang + mode].text) !== R.noneText) bad.push(lang + ' ' + mode + ' (hold on, nothing unreviewed)')
+        // the Cantonese REVISION screen text is a different text on different days in the UNCHANGED v780 build too (8 Dec: re-recording the reference on v780 gave another hash than the 7 Dec one; with the clock moved
+        // -3 / -1 / 0 days it differs each time), so its text is not pinned here; its ids and their order are (D1, D3), and its Daily text still is
+        const dayDependent = lang === 'yue' && mode === 'revision'
+        if (!dayDependent && tdig(first[lang + mode].text) !== R.noneText) bad.push(lang + ' ' + mode + ' (hold on, nothing unreviewed)')
         const unr = await plan(lang, { mode, hold: false, cap: 3, tracks: [track(lang, R.none, { mode })], slots })
-        if (tdig(unr.text) !== R.unratedText) bad.push(lang + ' ' + mode + ' (hold off, one unreviewed track)')
+        if (!dayDependent && tdig(unr.text) !== R.unratedText) bad.push(lang + ' ' + mode + ' (hold off, one unreviewed track)')
       }
       const tn3 = await thaiTopicPlan({ hold: false, cap: 3, tracks: [track('th', REF.plans.th.topic.none, {})] }), tn4 = await thaiTopicPlan({})
       if (tdig(tn3.text) !== REF.plans.th.topic.unratedText) bad.push('th topic (hold off, one unreviewed track)')

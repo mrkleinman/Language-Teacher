@@ -35892,31 +35892,254 @@ function thaiTargetSenseInfo(kw, vocab) {
   const pol = THAI_SENSE_POLICY[surface]
   const tid = w.id != null ? w.id : (kw.wordId != null ? kw.wordId : kw.id)
   const usage = pol ? pol.usage : note.slice(0, 120)
+  const regLine = thaiRegisterLine(tid)
   return { targetId: tid, target: surface, targetGloss: gloss,
-    targetSense: pol ? pol.sense : gloss, targetUsageNote: thaiIsFormalRegister(tid) ? (usage ? usage + ' ' : '') + THAI_FORMAL_REGISTER_LINE : usage, targetNotSense: pol ? pol.not : '' }
+    targetSense: pol ? pol.sense : gloss, targetUsageNote: regLine ? (usage ? usage + ' ' : '') + regLine : usage, targetNotSense: pol ? pol.not : '' }
 }
-// v783 — the owner (8 Dec), for ทราบ "know (formal / polite)" and ด้านใน "more formal than ข้างใน": when a sentence is written for such a word the
-// prompt must ask for the formal register, not just print the word's gloss. A word counts as formal when the word BANK's own gloss or note says
-// so (the saved copy of a learner's list may carry an older note, so the bank decides); a few entries only MENTION the word formal while being
-// casual or a different thing (อาทิตย์ "Formal is สัปดาห์", ขอบใจ "Polite is ขอบคุณ", ลา, "formal / official", "non-formal education", "written composition") and are left out.
-// Switch thaiFormalRegisterSetEnabled(false) takes the line away again (v782 prompts).
+// ── THAI REGISTER TABLE (begin)
+// v784 — the register of the Thai word bank. The owner asked for the writer prompt to ask for a FORMAL setting for ด้านใน ("more formal than ข้างใน") and
+// ทราบ ("know (formal / polite)") instead of only printing the gloss, and to check all similar words. v783 found such words by searching each bank gloss and
+// note for the word "formal": 40 words, three of them wrongly (ประเทศไทย, the standard name of the country; รับประกัน, where "formally" describes the
+// guarantee; โปรด, taught as "favourite"), and about sixty missed that the bank marks in its other fields ("More formal; in everyday conversation X is more
+// natural"). The table below replaces that search. It comes from reading every non-duplicate bank entry (dev/reports/thai-register-review.md has each word
+// with its sound, gloss and a one-line reason, the casual words, and the words left undecided on purpose):
+//   formal      written or official wording (a notice, an announcement, a service counter, a letter): the line asks for a formal setting
+//   respectful  said to or about someone you respect (an elder, a guest, a monk, an official): the line asks for respect, not casual talk
+// A word is in the table only when the review was certain; every other word stays everyday and gets no line. The table is keyed by the bank id, so a
+// learner's saved copy with an older note changes nothing. THAI_REGISTER_EVERYDAY names the everyday word for the EXACT pairs only (ด้านใน → ข้างใน), and
+// only when that word is itself a bank word. Switch thaiFormalRegisterSetEnabled(false) takes the lines away again (v782 prompts).
 const THAI_FORMAL_REG = { on: true }
 function thaiFormalRegisterSetEnabled(on) { THAI_FORMAL_REG.on = !!on }
 function thaiFormalRegisterOn() { return !!THAI_FORMAL_REG.on }
-const THAI_FORMAL_REGISTER_NOT = new Set([870, 909, 1091, 6431, 6656, 6969])
+// id: class, then the word and its bank gloss
+const THAI_REGISTER_TABLE = Object.freeze({
+  15: 'formal', // อย่างไร how
+  26: 'formal', // และ and
+  102: 'formal', // รถยนต์ car
+  133: 'formal', // สะสาง clear up
+  138: 'formal', // เป็นต้น etc.
+  160: 'formal', // ซึ่ง which / who (formal relative)
+  167: 'formal', // รบกวน disturb; trouble (someone to do something)
+  181: 'respectful', // ถวาย offer
+  201: 'formal', // สวม wear
+  243: 'formal', // เครื่องดื่ม drink
+  299: 'formal', // อนุญาต allow
+  335: 'respectful', // คุณแม่ mother
+  364: 'respectful', // ท่าน you (formal)
+  433: 'formal', // สหรัฐอเมริกา United States
+  443: 'formal', // หนังสือเดินทาง passport
+  503: 'formal', // ในขณะนี้ at this moment (formal)
+  516: 'respectful', // เชิญ please (invitation: come in / go ahead)
+  523: 'formal', // สิบสองนาฬิกา 12 o clock
+  571: 'formal', // ภรรยา wife
+  581: 'formal', // พระสงฆ์ monk
+  589: 'formal', // แตกต่าง different
+  631: 'respectful', // คุณพ่อ father
+  674: 'formal', // หมายเลข number
+  708: 'formal', // ดิฉันเอง it's me (female)
+  737: 'formal', // เป็นอย่างไร how is it?
+  743: 'formal', // ทราบ know (formal / polite)
+  745: 'formal', // กรุณา please (formal / written)
+  757: 'formal', // สู่ to, toward (formal)
+  762: 'formal', // สวยงาม beautiful
+  779: 'respectful', // ทานกันเลย let's eat
+  813: 'respectful', // ทุกท่าน everyone
+  816: 'respectful', // เชิญนั่ง please sit
+  819: 'formal', // อาหารกลางวัน lunch
+  835: 'respectful', // ทาน eat (polite)
+  840: 'formal', // พิพิธภัณฑสถานแห่งชาติ national museum
+  842: 'formal', // ไม่ทราบว่า may I ask…? (polite opener)
+  844: 'formal', // รอสักครู่ wait a moment
+  875: 'formal', // ดิฉัน I (female)
+  888: 'formal', // ...เป็นอย่างไร what is...like?
+  1003: 'formal', // ค่าเล่าเรียน tuition fee
+  1040: 'formal', // สำนักงาน office
+  1076: 'formal', // ต้องการ want, need (formal)
+  1077: 'formal', // สอบถาม to ask, to inquire
+  1083: 'formal', // ด.ญ. girl
+  1084: 'formal', // ด.ช. boy
+  1085: 'formal', // น.ส. Miss
+  1087: 'formal', // นาย Mr. (title for a man)
+  1134: 'formal', // ด้านใน inside, interior (formal)
+  1141: 'formal', // งด discontinue
+  1144: 'formal', // โดยเฉพาะอย่างยิ่ง especially
+  1156: 'formal', // ชำระเงิน pay (formal)
+  1157: 'formal', // เพียง only
+  1187: 'formal', // เนื่องจาก because
+  1196: 'formal', // ช่วยเหลือ to aid
+  1203: 'formal', // ภาพถ่าย photograph
+  1215: 'formal', // กระทั่ง until
+  1220: 'formal', // ผู้สูงอายุ elderly, senior citizen
+  1229: 'formal', // ปัจจุบันนี้ nowadays, these days
+  1241: 'respectful', // พวกท่าน they (formal)
+  1273: 'formal', // เสียชีวิต pass away, die (formal)
+  1284: 'formal', // ภายนอก exterior
+  1305: 'formal', // ผลิตภัณฑ์ product
+  1319: 'formal', // รับประทาน eat (formal)
+  1350: 'formal', // กล่าวหา accuse
+  1358: 'formal', // สมควร should, appropriately
+  1386: 'formal', // ดำเนิน proceed, carry on, conduct
+  1400: 'formal', // อรุณสวัสดิ์ good morning (formal)
+  1416: 'formal', // ราตรีสวัสดิ์ good night (formal)
+  1442: 'formal', // พบ meet, encounter (formal)
+  1452: 'formal', // สามารถ be able to (formal)
+  1458: 'formal', // ดังนั้น therefore/so
+  1460: 'formal', // แม้ even/although
+  1482: 'formal', // สามี husband
+  1602: 'formal', // สัปดาห์ week
+  1641: 'formal', // สัปดาห์หน้า next week
+  1642: 'formal', // สัปดาห์ที่แล้ว last week
+  5002: 'respectful', // ขอบพระคุณ thank you (respectfully)
+  6036: 'formal', // โทรทัศน์ television
+  6059: 'formal', // อาศัย live / reside
+  6144: 'respectful', // คุณตา maternal grandfather
+  6158: 'formal', // บริเวณ area / vicinity
+  6189: 'formal', // ขออนุญาต ask permission
+  6221: 'formal', // ธนบัตร banknote
+  6268: 'formal', // อาเจียน vomit
+  6272: 'formal', // อย่างไรก็ตาม however
+  6273: 'formal', // นอกจากนี้ in addition
+  6275: 'formal', // ขณะที่ while
+  6281: 'formal', // พิจารณา consider
+  6282: 'respectful', // กราบ bow/prostrate respectfully
+  6290: 'formal', // ล่วงเวลา overtime
+  6291: 'respectful', // ครับผม yes sir / acknowledged
+  6313: 'formal', // ชำระ pay / settle
+  6387: 'respectful', // ฝากเนื้อฝากตัว ask for guidance/support
+  6407: 'formal', // แจ้ง inform / report
+  6408: 'formal', // ร้องเรียน complain / file a complaint
+  6413: 'formal', // ที่ว่าการอำเภอ district office
+  6433: 'formal', // วันหยุดนักขัตฤกษ์ public holiday
+  6453: 'formal', // อุปกรณ์รับประทานอาหาร eating utensils
+  6475: 'formal', // ทานได้ไม่อั้น all-you-can-eat
+  6579: 'formal', // วิตก anxious / worried
+  6580: 'formal', // กำหนดการ schedule / itinerary
+  6632: 'formal', // งานล่วงเวลา overtime work
+  6646: 'formal', // การแลกเปลี่ยนเงินตราต่างประเทศ foreign exchange
+  6698: 'formal', // ชรา elderly / old
+  6810: 'formal', // นาง Mrs.
+  6830: 'formal', // ผายลม pass gas
+  6871: 'formal', // พลเมืองอาวุโส senior citizen
+  6883: 'formal', // กรุณาช้ากว่านี้ please speak more slowly
+  6906: 'formal', // ผู้อยู่ใต้บังคับบัญชา subordinate
+  6938: 'formal', // ถ่ายปัสสาวะ urinate
+  6962: 'formal', // สำเนาถูกต้อง certified true copy
+  7004: 'formal', // เว้นแต่ unless / except
+  7007: 'formal', // มิฉะนั้น otherwise
+  7008: 'formal', // ในขณะเดียวกัน meanwhile
+  7009: 'formal', // ในทางกลับกัน conversely
+  7016: 'formal', // สามเณร novice monk
+  7017: 'formal', // โดยสิ้นเชิง completely
+  7019: 'formal', // แม้กระทั่ง even / even including
+  7020: 'formal', // อีกทั้ง moreover
+  7021: 'formal', // ยิ่งไปกว่านั้น furthermore
+  7049: 'formal', // ตระหนัก realise / be aware
+  7056: 'formal', // อภิปราย discuss formally
+  7059: 'formal', // สนทนา converse
+  7060: 'formal', // เจรจา negotiate
+  7061: 'formal', // ชี้แจง clarify / explain
+  7063: 'formal', // แจ้งให้ทราบ inform / notify
+  7070: 'formal', // หารือ discuss / consult formally
+  7076: 'formal', // ขออภัย apologise, formal
+  7080: 'formal', // ไว้วางใจ trust
+  7082: 'respectful', // ผู้มีพระคุณ benefactor / person owed gratitude
+  7104: 'formal', // วาระประชุม meeting agenda
+  7105: 'formal', // มติ resolution / decision
+  7129: 'formal', // ชำรุด damaged / defective
+  7221: 'formal', // ล่าช้า delayed
+  7287: 'formal', // ดำเนินการ carry out / proceed
+  7301: 'formal', // จำหน่าย distribute / sell
+  7302: 'formal', // บริโภค consume
+  7307: 'formal', // ตรวจรับ inspect and accept
+  7314: 'formal', // อนุมัติ approve
+  7321: 'formal', // ระงับ suspend
+  7325: 'formal', // อุทธรณ์ appeal
+  7326: 'formal', // ร้องทุกข์ lodge a grievance
+  7331: 'formal', // ปฏิบัติตาม comply with
+  7372: 'formal', // เพียงพอ sufficient
+  7392: 'formal', // กล่าวถึง mention
+  7393: 'formal', // อ้างถึง refer to
+  7403: 'formal', // สันนิษฐาน assume / infer
+  7422: 'formal', // บรรลุ achieve
+  7454: 'respectful', // หลวงพ่อ respected monk / venerable father
+})
+// id: the everyday word (a bank word), exact pairs only
+const THAI_REGISTER_EVERYDAY = Object.freeze({
+  15: 'ยังไง', // อย่างไร
+  102: 'รถ', // รถยนต์
+  160: 'ที่', // ซึ่ง
+  201: 'ใส่', // สวม
+  335: 'แม่', // คุณแม่
+  503: 'ตอนนี้', // ในขณะนี้
+  581: 'พระ', // พระสงฆ์
+  631: 'พ่อ', // คุณพ่อ
+  708: 'ฉัน', // ดิฉันเอง
+  743: 'รู้', // ทราบ
+  762: 'สวย', // สวยงาม
+  813: 'ทุกคน', // ทุกท่าน
+  819: 'ข้าวเที่ยง', // อาหารกลางวัน
+  835: 'กิน', // ทาน
+  875: 'ฉัน', // ดิฉัน
+  1040: 'ออฟฟิศ', // สำนักงาน
+  1077: 'ถาม', // สอบถาม
+  1134: 'ข้างใน', // ด้านใน
+  1156: 'จ่ายเงิน', // ชำระเงิน
+  1157: 'แค่', // เพียง
+  1187: 'เพราะ', // เนื่องจาก
+  1196: 'ช่วย', // ช่วยเหลือ
+  1203: 'รูปถ่าย', // ภาพถ่าย
+  1215: 'จน', // กระทั่ง
+  1229: 'ทุกวันนี้', // ปัจจุบันนี้
+  1241: 'พวกคุณ', // พวกท่าน
+  1273: 'ตาย', // เสียชีวิต
+  1284: 'ข้างนอก', // ภายนอก
+  1319: 'กิน', // รับประทาน
+  1350: 'หาว่า', // กล่าวหา
+  1416: 'ฝันดี', // ราตรีสวัสดิ์
+  1442: 'เจอ', // พบ
+  1602: 'อาทิตย์', // สัปดาห์
+  5002: 'ขอบคุณ', // ขอบพระคุณ
+  6036: 'ทีวี', // โทรทัศน์
+  6059: 'อยู่', // อาศัย
+  6158: 'แถว', // บริเวณ
+  6221: 'แบงก์', // ธนบัตร
+  6290: 'โอที', // ล่วงเวลา
+  6313: 'จ่าย', // ชำระ
+  6407: 'บอก', // แจ้ง
+  6632: 'โอที', // งานล่วงเวลา
+  6698: 'แก่', // ชรา
+  6830: 'ตด', // ผายลม
+  6938: 'ฉี่', // ถ่ายปัสสาวะ
+  7016: 'เณร', // สามเณร
+  7059: 'คุย', // สนทนา
+  7076: 'ขอโทษ', // ขออภัย
+  7080: 'ไว้ใจ', // ไว้วางใจ
+  7301: 'ขาย', // จำหน่าย
+  7372: 'พอ', // เพียงพอ
+  7392: 'พูดถึง', // กล่าวถึง
+})
 const THAI_FORMAL_REGISTER_LINE = 'REGISTER: formal — write the line in a formal or polite setting (a notice, an announcement, a service counter, speaking to a stranger or someone senior), not casual talk between friends.'
+const THAI_RESPECTFUL_REGISTER_LINE = 'REGISTER: respectful — use it when speaking to or about someone you respect (an elder, a guest, a monk, an official), not to a friend or a child.'
+// 'formal', 'respectful' or null (null too while the switch is off)
+function thaiRegisterOf(id) {
+  return thaiFormalRegisterOn() && id != null && Object.prototype.hasOwnProperty.call(THAI_REGISTER_TABLE, id) ? THAI_REGISTER_TABLE[id] : null
+}
+function thaiIsFormalRegister(id) { return thaiRegisterOf(id) === 'formal' }
+// the register line for a bank word (with the everyday word, for an exact pair), or '' when the word is everyday
+function thaiRegisterLine(id) {
+  const r = thaiRegisterOf(id)
+  if (!r) return ''
+  const cp = THAI_REGISTER_EVERYDAY[id]
+  return (r === 'formal' ? THAI_FORMAL_REGISTER_LINE : THAI_RESPECTFUL_REGISTER_LINE) +
+    (cp ? ' The everyday word for this is ' + cp + ' (the target is the ' + r + ' one; do not swap ' + cp + ' in).' : '')
+}
+// the ids of the formal-class words (kept for tests124)
 let _thaiFormalIds = null
 function thaiFormalRegisterIds() {
-  if (_thaiFormalIds) return _thaiFormalIds
-  const out = new Set()
-  ;(typeof RAW_VOCAB !== 'undefined' ? RAW_VOCAB : []).forEach(d => {
-    if (!d || d.dup || THAI_FORMAL_REGISTER_NOT.has(d.id)) return
-    const t = String(d.e || '') + ' | ' + String(d.note || '')
-    if (/(^|[^a-z-])formal(ly)?\b/i.test(t) && !/\b(informal|non-formal)\b/i.test(t) && !/\b(formal|polite) is\b/i.test(t)) out.add(d.id)
-  })
-  return (_thaiFormalIds = out)
+  if (!_thaiFormalIds) _thaiFormalIds = new Set(Object.keys(THAI_REGISTER_TABLE).map(Number).filter(i => THAI_REGISTER_TABLE[i] === 'formal'))
+  return _thaiFormalIds
 }
-function thaiIsFormalRegister(id) { return thaiFormalRegisterOn() && id != null && thaiFormalRegisterIds().has(id) }
+// ── THAI REGISTER TABLE (end)
 // v650 §2/§27 — the intended lexical sense of a Thai target (gloss + usage note), carried by
 // every generated / recovered pair so the naturalness judge can flag WRONG_SENSE.
 function thaiTargetSense(kw, vocab) {

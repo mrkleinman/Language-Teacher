@@ -41,7 +41,8 @@ T('A2', 'every table id is a real (not duplicate) bank entry, not retired, with 
 T('A3', 'the two words the owner named: ทราบ (743) and ด้านใน (1134) are formal; ทาน (835) and ท่าน (364) are respectful', cls(743) === 'formal' && cls(1134) === 'formal' && cls(835) === 'respectful' && cls(364) === 'respectful')
 const oldLeft = [870, 909, 1091, 6431, 6656, 6969, 1260]
 T('A4', 'the 7 words v783 left out (อาทิตย์, ขอบใจ, ลา, "formal / official", "non-formal education", "written composition", แก) are not in the table', table && oldLeft.every(i => cls(i) === undefined), oldLeft.filter(i => cls(i)))
-T('A5', 'the 3 words the keyword rule marked wrongly are not in the table: ประเทศไทย (714, standard name), รับประกัน (1136, "formally" describes the guarantee), โปรด (1162, taught as "favourite")', table && [714, 1136, 1162].every(i => cls(i) === undefined), [714, 1136, 1162].filter(i => cls(i)))
+// โปรด (1162) was left out by the review (taught as "favourite") and added at the owner's yes (tests128 pins it); the other two stay out
+T('A5', 'the words the keyword rule marked wrongly are not in the table: ประเทศไทย (714, standard name), รับประกัน (1136, "formally" describes the guarantee); โปรด (1162) was added later by the owner and is in', table && [714, 1136].every(i => cls(i) === undefined) && cls(1162) === 'formal', [714, 1136, 1162].map(i => [i, cls(i)]))
 T('A6', 'every word the v783 keyword rule marked, apart from those 3, is still in the table (nothing the bank flags was dropped)', table && REF.oldKeywordIds.filter(i => ![714, 1136, 1162].includes(i)).every(i => cls(i)), REF.oldKeywordIds.filter(i => ![714, 1136, 1162].includes(i) && !cls(i)))
 T('A7', 'the review found more words than the keyword rule (at least 100 table words that the old rule did not mark)', table && tIds.filter(i => !REF.oldKeywordIds.includes(i)).length >= 100, table && tIds.filter(i => !REF.oldKeywordIds.includes(i)).length)
 
@@ -55,7 +56,7 @@ T('B6', 'the full sense text the naturalness judge reads (thaiTargetSense) carri
 T('B7', 'thaiIsFormalRegister is true for a formal word, false for a respectful one; thaiRegisterOf gives "formal", "respectful" or null', c.ev('thaiIsFormalRegister')(743) === true && c.ev('thaiIsFormalRegister')(835) === false && regOf(835) === 'respectful' && regOf(743) === 'formal' && regOf(44) === null && regOf(null) === null)
 
 // ═ C ═
-T('C1', 'the 7 words v783 left out and the 3 removed words get no register line', [...oldLeft, 714, 1136, 1162].every(i => !ANY.test(info(i).targetUsageNote)), [...oldLeft, 714, 1136, 1162].filter(i => ANY.test(info(i).targetUsageNote)))
+T('C1', 'the 7 words v783 left out and the 2 removed words (714, 1136) get no register line', [...oldLeft, 714, 1136].every(i => !ANY.test(info(i).targetUsageNote)), [...oldLeft, 714, 1136].filter(i => ANY.test(info(i).targetUsageNote)))
 const everyday20 = ['ไป', 'ข้างใน', 'กิน', 'รู้', 'ข้างนอก', 'อาทิตย์', 'ขอบคุณ', 'สวัสดี', 'แม่', 'พ่อ', 'ข้าวเที่ยง', 'ทีวี', 'จ่าย', 'ถาม', 'เพราะ', 'ช่วย', 'ตอนนี้', 'ยังไง', 'ที่', 'ใส่']
 T('C2', 'a sample of everyday words (ไป, ข้างใน, กิน, รู้, ข้างนอก, ขอบคุณ, แม่, พ่อ ...) gets no register line', everyday20.every(t => { const w = live.find(x => x.t === t); return w && !ANY.test(info(w.id).targetUsageNote) }), everyday20.filter(t => { const w = live.find(x => x.t === t); return !w || ANY.test(info(w.id).targetUsageNote) }))
 const strays = live.filter(d => !cls(d.id) && ANY.test(info(d.id).targetUsageNote)).map(d => d.id)

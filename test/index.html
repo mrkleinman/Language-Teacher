@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v784"/>
+<meta name="app-version" content="v785"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v784';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v784').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v785';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v785').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -22240,6 +22240,231 @@ function gen2JaPieces(t, inv) {
   for (let k = 0; k < pieces.length - 1; k++) while (k < pieces.length - 1 && !pieces[k].punct && !pieces[k + 1].punct && /っ$/.test(pieces[k].surf)) { pieces[k].surf += pieces[k + 1].surf; pieces.splice(k + 1, 1) }
   return pieces
 }
+// ══ THE JAPANESE WORD TILE SHOWS BOTH MEANINGS (the owner, after v783 — the Thai tile of ถูก reads "cheap / correct"; the same was asked for Japanese: 高い "expensive / high", まだ "still / not yet", 熱い "hot", not "hot (object") ═════════════
+// The little word-by-word tiles under the romaji (the "Repeat aloud" screen, pair.segments[].english) are made from the word's dictionary gloss by keeping only its FIRST part. Two places cut a gloss that way (v783):
+//   A. gen2JaSegments (the Japanese test generator's word cutter, below): cuts at / ; ,       — a bracket is not respected, so 熱い "hot (object/food)" showed "hot (object" (half a bracket)
+//   B. the gap-fill module path (japaneseTargetGroupAdapter.moduleExchange, its gloss map): cuts at ; , / (   — so a word that starts with a bracket shows nothing (字, 奥さん, 当たる, 匂い: left as they were)
+// A word with two everyday meanings (高い "expensive / high") therefore showed one. Two things fix it, behind one switch (jaTileGlossSetEnabled, on; off = the v783 tiles exactly):
+//   1. JA_TILE_GLOSS — a reviewed table, vocabulary id -> the short text the tile shows (the two main meanings joined with " / ", the taught meaning first, at most 24 characters). The whole Japanese bank was read one
+//      entry at a time (dev/reports/ja-tile-gloss-review.md); the table holds the words whose parts are different meanings (not the ones that are synonyms). The bank itself (RAW_JAPANESE_VOCAB), the word list and the
+//      learner list are not touched; the text is used only when the gloss that comes in is the bank's own gloss for that id (a word edited by hand keeps the old rule). In a comment: [r] = the tile says the same in a
+//      shorter or clearer wording than the gloss; [+] = the second meaning is an ordinary dictionary sense that the gloss does not list (five words; the owner is asked to confirm them).
+//   2. jaTileGloss(gloss, id, how) — the ONE place a dictionary gloss becomes a cut tile: the table text when the word has one; otherwise the v783 first part, with one repair: a cut is never made inside a bracket.
+// Saved tracks: jaTileDisplay(segment), used by the Player when it shows a Japanese tile, swaps a tile ONLY when its text is exactly what the old rule made for a word that can be identified for certain (by its lemma
+// when it has one that is a bank word, as for a form such as 高くない; else by its surface); any other text is shown as it is, and a stored track is never changed.
+// The paths that copy the WHOLE gloss (jaRepairPairStructure, jaCanonicalGloss for the QC, jaFallbackRecall, the module slot's own target) hide nothing and are left as they were.
+const JA_TILE_GLOSS = Object.freeze({
+  17:   'excuse me / sorry',             // すみません  «excuse me / sorry»
+  19:   'see / watch',                   // 見る  «see / watch»
+  24:   'exist / have (thing)',          // ある  «exist / have (thing)»
+  25:   'exist / have (animate)',        // いる  [r] «exist / be / have (person or animal)»
+  31:   'already / anymore',             // もう  «already / anymore»
+  32:   'still / not yet',               // まだ  «still / not yet»
+  37:   'listen / ask',                  // 聞く  «listen / ask»
+  48:   'hold / have',                   // 持つ  «hold / have»
+  64:   'expensive / high',              // 高い  «expensive / high»
+  70:   'early / fast',                  // 早い  «early / fast»
+  71:   'late / slow',                   // 遅い  «late / slow»
+  97:   'meal / rice',                   // ご飯  «meal / rice»
+  100:  'know / find out',               // 知る  «know / find out»
+  107:  'phone / call',                  // 電話  «phone / call»
+  110:  'time / hours',                  // 時間  «time / hours»
+  117:  'road / way',                    // 道  «road / way»
+  118:  'problem / question',            // 問題  «problem / question»
+  128:  'teach / tell',                  // 教える  «teach / tell»
+  129:  'remember / learn',              // 覚える  «remember / learn»
+  147:  'different / wrong',             // 違う  «different / wrong»
+  163:  'clean / pretty',                // きれい  «clean / pretty»
+  213:  'absolutely / never',            // 絶対  «absolutely, never»
+  228:  'scary / be afraid',             // 怖い  «scary, be afraid»
+  241:  'rudeness / take leave',         // 失礼  [r] «rudeness, to excuse oneself»
+  245:  'switch off / erase',            // 消す  [+] «switch off, turn off»
+  248:  'draw / pull',                   // 引く  «draw, pull»
+  259:  'a bit / a little while',        // 少し  «a bit, a little while»
+  271:  'receive / eat (humble)',        // 頂く  «receive, eat (humble)»
+  276:  'front / before',                // 前  «front, before»
+  281:  'pretty / clean',                // 綺麗  «pretty, clean»
+  291:  'often / well',                  // よく  «often, well»
+  295:  'almost / hardly',               // ほとんど  «almost, hardly»
+  296:  'talk / story',                  // 話  «talk, story»
+  307:  'how many / how old',            // いくつ  «how many, how old»
+  308:  'electricity / light',           // 電気  [r] «electricity, electric light»
+  316:  'awful / hard',                  // 大変  «awful, hard»
+  318:  'this time / next time',         // 今度  «this time, next time»
+  337:  'leg / foot',                    // 足  «leg, foot»
+  345:  'alcohol / rice wine',           // 酒  «alcohol, rice wine»
+  358:  'do / give',                     // やる  «do, give»
+  389:  'she / girlfriend',              // 彼女  «she, one's girlfriend»
+  406:  'cherry tree / blossom',         // 桜  [r] «cherry tree, cherry blossom»
+  423:  'polite / careful',              // 丁寧  «polite, careful»
+  444:  'ahead / first',                 // 先  «ahead, first»
+  460:  'be found / be caught',          // 見つかる  «be found, be caught»
+  464:  'he / boyfriend',                // 彼  «he, one's boyfriend»
+  478:  'dark / gloomy',                 // 暗い  «dark, gloomy»
+  518:  'visitor / customer',            // 客  «visitor, customer»
+  544:  'air / atmosphere',              // 空気  «air, atmosphere»
+  546:  'service / on the house',        // サービス  «service, on the house»
+  555:  'noisy / annoying',              // うるさい  «noisy, annoying»
+  562:  'key / lock',                    // 鍵  «key, lock»
+  566:  'inside / middle',               // 中  «inside, middle»
+  568:  'lose / get rid of',             // 無くす  «lose, get rid of»
+  573:  'signal / traffic light',        // 信号  «signal, traffic light»
+  623:  'how many times / degrees',      // 何度  «how many times, how many degrees»
+  625:  'cruel / awful',                 // ひどい  «cruel, awful»
+  631:  'be in time / suffice',          // 間に合う  «be in time, suffice»
+  639:  'urgent / steep',                // 急  «urgent, steep»
+  665:  'tight / tough',                 // きつい  «tight, tough»
+  692:  'receptionist / reception',      // 受付  [r] «receptionist, information office»
+  693:  'get angry / scold',             // 怒る  «get angry, scold»
+  696:  'enjoyment / anticipation',      // 楽しみ  [r] «enjoyment, something looked forward to»
+  724:  'difference / mistake',          // 違い  «difference, mistake»
+  770:  'come / go (honorific)',         // いらっしゃる  «come, go (honorific)»
+  781:  'early / soon',                  // 早く  «early, soon»
+  782:  'too much / impossible',         // 無理  [r] «unreasonable, impossible»
+  794:  'rather / not easily',           // なかなか  [+] «rather, pretty»
+  800:  'heat / fever',                  // 熱  «heat, fever»
+  826:  'order / turn',                  // 順番  «order, turn»
+  834:  'proper / careless',             // 適当  [+] «proper, adequate»
+  857:  'bluntly / easily',              // あっさり  «bluntly, easily»
+  868:  'calm down / settle in',         // 落ち着く  «calm down, settle in»
+  873:  'socialize / go out with',       // 付き合う  [r] «socialize with, see (someone)»
+  890:  'origin / former',               // 元  «origin, former»
+  920:  'daughter / girl',               // 娘  «daughter, girl»
+  926:  'year / age',                    // 年  «year, age»
+  931:  'laugh / smile',                 // 笑う  «laugh, smile»
+  947:  'tree / wood',                   // 木  «tree, wood»
+  950:  'low / short',                   // 低い  «low, short»
+  964:  'clock / watch',                 // 時計  «clock, watch»
+  965:  'hang / put on',                 // 掛ける  «hang, put on»
+  977:  'six days / the 6th',            // 六日  [r] «six days, sixth of the month»
+  983:  'five days / the 5th',           // 五日  [r] «five days, fifth of the month»
+  984:  'eight days / the 8th',          // 八日  [r] «eight days, eighth of the month»
+  986:  '20 days / the 20th',            // 二十日  [r] «20 days, 20th of the month»
+  987:  'two days / the 2nd',            // 二日  [r] «two days, second of the month»
+  989:  'three days / the 3rd',          // 三日  [r] «three days, third of the month»
+  990:  'ten days / the 10th',           // 十日  [r] «ten days, tenth of the month»
+  992:  'word / language',               // 言葉  «word, language»
+  1026: 'four days / the 4th',           // 四日  [r] «four days, fourth of the month»
+  1040: 'go out / disappear',            // 消える  [r] «be extinguished, disappear»
+  1048: 'opponent / other party',        // 相手  «opponent, the other party»
+  1050: 'thin / weak',                   // 薄い  «thin, weak»
+  1067: 'finger / toe',                  // 指  «finger, toe»
+  1089: 'tobacco / cigarette',           // タバコ  «tobacco, cigarette»
+  1107: 'movement / exercise',           // 運動  «movement, exercise»
+  1140: 'protect / keep (rules)',        // 守る  [r] «protect, observe»
+  1142: 'permit / forgive',              // 許す  «permit, forgive»
+  1148: 'bright / cheerful',             // 明るい  «bright, cheerful»
+  1170: 'blue / green',                  // 青  «blue, green»
+  1190: 'believe / trust',               // 信じる  «believe, trust»
+  1240: 'material / ingredient',         // 材料  «material, ingredient»
+  1302: 'bite / chew',                   // 噛む  «bite, chew»
+  1344: 'break / fold',                  // 折る  «break (something), fold (something)»
+  1403: 'excited / nervous',             // どきどき  [r] «feel excited, feel nervous»
+  1441: 'husband / master',              // 主人  «one’s husband, master»
+  1452: 'hometown / countryside',        // 田舎  «hometown, countryside»
+  1591: 'finally / any moment',          // いよいよ  «finally, any moment»
+  1645: 'thunder / lightning',           // 雷  «thunder, lightning»
+  1718: 'catch / arrest',                // 捕まえる  «catch, arrest»
+  1745: 'little finger / toe',           // 小指  [r] «little finger, little toe»
+  1777: 'section / corner',              // コーナー  «section (of a store etc.), corner»
+  1902: 'meeting / association',         // 会  «meeting, association»
+  1903: 'point / dot',                   // 点  «point (of concern), dot»
+  1916: 'recognize / permit',            // 認める  «recognize, permit»
+  1957: 'business / sales',              // 営業  «business, sales»
+  1981: 'question / doubt',              // 疑問  «question, doubt»
+  1982: 'support / cheering',            // 応援  «support, cheering»
+  2009: 'other people / stranger',       // 他人  «other people, stranger»
+  2016: 'style / physique',              // スタイル  «style, physique»
+  2033: 'young lady / daughter',         // お嬢さん  «young lady, daughter»
+  2057: 'height / back',                 // 背  [+] «height, stature»
+  2072: 'nine days / the 9th',           // 九日  [r] «nine days, ninth of the month»
+  2075: 'seven days / the 7th',          // 七日  [r] «seven days, seventh of the month»
+  2085: 'sentence / writing',            // 文章  «sentence, writing»
+  2094: 'healthy / sturdy',              // 丈夫  «healthy, sturdy»
+  2212: 'give birth / produce',          // 生む  «give birth, produce»
+  2261: 'tear / breach',                 // 破る  «tear, breach»
+  2282: 'text / textbook',               // テキスト  «text, textbook»
+  2310: 'copy / photograph',             // 写す  «copy, photograph»
+  2316: 'beard / moustache',             // ひげ  «beard, moustache»
+  2318: 'boil / get loud (crowd)',       // 沸く  [r] «boil, get loud (crowd applause etc.)»
+  2353: 'deep blue / pale',              // 真っ青  «deep-blue, pale»
+  2358: 'extend / postpone',             // 延ばす  «extend, postpone»
+  2390: 'jaw / chin',                    // 顎  «jaw, chin»
+  2401: 'nail / claw',                   // 爪  «nail, claw»
+  2462: 'school class / group',          // 組  «school class, group, pair»
+  2481: 'stretch / grow',                // 伸びる  «stretch, grow»
+  2523: 'still / in addition',           // なお  «still, in addition»
+  2562: 'employment / adoption',         // 採用  «employment, adoption»
+  2573: 'skill / technology',            // 技術  «skill, technology»
+  2601: 'middle finger / toe',           // 中指  [r] «middle finger, middle toe»
+  2648: 'poisoning / addiction',         // 中毒  «poisoning, addiction»
+  2714: 'complexion / expression',       // 顔色  [r] «complexion, facial expression»
+  2797: 'supervisor / director',         // 監督  [r] «supervisor, film director»
+  2808: 'obstacle / disorder',           // 障害  «obstacle, disorder»
+  2855: 'character / person',            // 人物  «character, person»
+  2861: 'effective / valid',             // 有効  «effective, valid»
+  2863: 'stage / setting',               // 舞台  «stage, setting»
+  2886: 'crime / sin',                   // 罪  «crime, sin»
+  2903: 'section / lesson',              // 課  [+] «section, division»
+  3026: 'profit / benefit',              // 利益  «profit, benefit»
+})
+let _jaTileOn = true
+function jaTileGlossSetEnabled(on) { _jaTileOn = on !== false }
+function jaTileGlossOn() { return _jaTileOn }
+// the part of a gloss before its first separator that is NOT inside a bracket
+function _jaGlossFirstPart(g, seps) {
+  let depth = 0
+  for (let i = 0; i < g.length; i++) {
+    const ch = g[i]
+    if (ch === '(') depth++
+    else if (ch === ')') { if (depth > 0) depth-- }
+    else if (depth === 0 && seps.indexOf(ch) >= 0) return g.slice(0, i)
+  }
+  return g
+}
+// a text with its bracketed words taken out ("hot (object/food)" -> "hot"), nested brackets too
+function _jaTakeOutBrackets(s) {
+  let depth = 0, out = ''
+  for (let i = 0; i < s.length; i++) { const ch = s[i]; if (ch === '(') depth++; else if (ch === ')') { if (depth > 0) depth-- } else if (depth === 0) out += ch }
+  return out
+}
+const _jaBracketsBalanced = s => (String(s).match(/\(/g) || []).length === (String(s).match(/\)/g) || []).length
+// the v783 rules, as they were: the writer cuts at / ; ,   the module path's gloss map cuts at ; , / (
+const _jaTileOld = (g, how) => how === 'module' ? g.split(/[;,\/(]/)[0].trim() : g.split(/[\/;,]/)[0].trim()
+let _jaTileIdx = null
+function _jaTileIndex() {
+  if (_jaTileIdx) return _jaTileIdx
+  const byId = new Map(), bySurface = new Map()
+  RAW_JAPANESE_VOCAB.forEach(d => { if (!d) return; byId.set(d.id, d); if (d.japanese && !bySurface.has(d.japanese)) bySurface.set(d.japanese, d) })
+  return (_jaTileIdx = { byId, bySurface })
+}
+// how = 'first' (the test generator's cutter: cut at / ; ,) or 'module' (the gap-fill module path's gloss map: cut at ; , / ( ). id = the vocabulary id of the word, when it is known.
+function jaTileGloss(gloss, id, how) {
+  const g = gloss == null ? '' : String(gloss), module = how === 'module'
+  const v783 = _jaTileOld(g, how)
+  if (!_jaTileOn) return v783
+  if (id != null && Object.prototype.hasOwnProperty.call(JA_TILE_GLOSS, id)) {
+    const e = _jaTileIndex().byId.get(id)
+    if (e && String(e.english) === g) return JA_TILE_GLOSS[id]   // only for the gloss the table was reviewed against
+  }
+  if (module || _jaBracketsBalanced(v783)) return v783
+  // the v783 cut fell inside a bracket: cut at the first separator outside every bracket, with the bracketed words taken out
+  const first = _jaTakeOutBrackets(_jaGlossFirstPart(g, '/;,')).replace(/\s+/g, ' ').trim()
+  return first || v783
+}
+// the text a Japanese tile shows: a SAVED tile that is exactly what the old rule made for a word identified for certain (by its lemma when it has one that is a bank word — the writer and the module path make the tile
+// from the lemma's gloss — else by its surface) is shown with the new text; any other text is shown as it is. Nothing stored is changed.
+function jaTileDisplay(seg) {
+  const e = (seg && seg.english) || ''
+  if (!_jaTileOn || typeof e !== 'string' || !e) return e
+  const x = _jaTileIndex()
+  const w = (typeof seg.lemma === 'string' && x.bySurface.get(seg.lemma)) || (typeof seg.surface === 'string' && x.bySurface.get(seg.surface)) || null
+  if (!w) return e
+  const g = String(w.english || '')
+  const how = e === _jaTileOld(g, 'first') ? 'first' : e === _jaTileOld(g, 'module') ? 'module' : null
+  if (!how) return e
+  return jaTileGloss(g, w.id, how) || e
+}
 function gen2JaSegments(text, reading, inv) {
   if (!inv || !inv.jaInv || typeof Intl === 'undefined' || typeof Intl.Segmenter !== 'function') return null
   const { map, keys } = gen2JaStemReadings(inv)
@@ -22273,7 +22498,7 @@ function gen2JaSegments(text, reading, inv) {
     const part = GEN2_JA_PARTICLE_ROMAJI[surf] && rd === surf
     const w = byWord.get(surf)
     const lw = pc.lemma ? byWord.get(pc.lemma) : w
-    segs.push({ surface: surf, reading: rd, romaji: part ? GEN2_JA_PARTICLE_ROMAJI[surf] : kanaToRomaji(rd), english: lw ? String(lw.english || '').split(/[\/;,]/)[0].trim() : '', type: gen2JaPieceType(pc, part), ...(pc.lemma ? { lemma: pc.lemma } : {}) })
+    segs.push({ surface: surf, reading: rd, romaji: part ? GEN2_JA_PARTICLE_ROMAJI[surf] : kanaToRomaji(rd), english: lw ? jaTileGloss(lw.english, lw.id, 'first') : '', type: gen2JaPieceType(pc, part), ...(pc.lemma ? { lemma: pc.lemma } : {}) })
   }
   const joined = segs.filter(s => s.type !== 'punct').map(s => s.reading).join('')
   if (joined !== gen2KanaNorm(reading)) return null
@@ -48668,7 +48893,7 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
                     {pair.segments.map((s, si) => (
                       <div key={si} style={tileFont(TILE_FONT_OLD.ja).cell}>
                         <span className="phon" style={tileFont(TILE_FONT_OLD.ja).sound}>{s.romaji || ''}</span>
-                        <span style={tileFont(TILE_FONT_OLD.ja).english}>{s.english || ''}</span>
+                        <span style={tileFont(TILE_FONT_OLD.ja).english}>{jaTileDisplay(s)}</span>
                       </div>
                     ))}
                   </div>
@@ -64914,7 +65139,7 @@ function japaneseTargetGroupAdapter(ctx) {
     },
     // a gap-fill module exchange (three lines = the three recalls) that passes this adapter's own evaluation for this learner, or null (the model writes it)
     moduleExchange({ target }) {
-      const gl = new Map(); (inv.allContent || []).forEach(w => { if (w && w.japanese && !gl.has(w.japanese)) gl.set(w.japanese, String(w.english || '').split(/[;,\/(]/)[0].trim()) })
+      const gl = new Map(); (inv.allContent || []).forEach(w => { if (w && w.japanese && !gl.has(w.japanese)) gl.set(w.japanese, jaTileGloss(w.english, w.id, 'module')) })
       return jaModuleExchange(target, vocab, registerId, (c, o) => this.evaluate(c, o), seenMap, onLog, l => gl.get(l) || '')
     },
     noteUntaught(ws) { (ws || []).forEach(w => w && rejected.add(w)) },

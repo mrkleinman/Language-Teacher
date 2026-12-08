@@ -47697,6 +47697,25 @@ function JaGrammarReview({ track }) {
 // The Player used to be minHeight 100vh under the app's 56px sticky header, so the page was always taller than the screen (on a phone 100vh is the tall viewport, so taller still) and the green progress line and
 // the controls scrolled up under the header ("I always need to scroll to see it"). Now: the Player is one screen high minus the header (the dynamic viewport height where the browser has it), the progress line and the
 // controls row sit in one sticky block just under the header, and the page returns to the top when the Player opens. Off = the v779 layout exactly.
+// v782 — the word-by-word tiles under "Repeat aloud" use the Thai tile sizes in every language: the sound (romaji / pinyin / Yale)
+// 20px bold gold (the fallback line when a sentence has no tiles is gold too), the English 13px slate, one row gap. Japanese had 15px sound and 10px English, Mandarin / Cantonese 13px and 10px.
+// Switch tileFontSetEnabled(false) puts the v781 sizes back.
+const TILE_FONT = { on: true }
+function tileFontSetEnabled(on) { TILE_FONT.on = !!on }
+function tileFontOn() { return !!TILE_FONT.on }
+function tileFont(old) {
+  if (!tileFontOn()) return old
+  return { wrap: { display:'flex', flexWrap:'wrap', justifyContent:'center', gap:'8px 12px', maxWidth:380, padding:'4px 0' },
+    cell: { display:'flex', flexDirection:'column', alignItems:'center', gap:3 },
+    sound: { fontSize:20, color:'var(--gold)', fontWeight:700, whiteSpace:'nowrap' },
+    english: { fontSize:13, color:'#94a3b8', whiteSpace:'nowrap', minHeight:18 },
+    surface: { fontSize:16, color:'var(--text)' } }
+}
+const TILE_FONT_OLD = {
+  zh: { wrap: { display:'flex', flexWrap:'wrap', justifyContent:'center', gap:12, maxWidth:360 }, cell: { display:'flex', flexDirection:'column', alignItems:'center' },
+    sound: { fontSize:13, color:'var(--gold)' }, english: { fontSize:10, color:'var(--muted)' }, surface: { fontSize:16, color:'var(--text)' } },
+  ja: { wrap: { display:'flex', flexWrap:'wrap', justifyContent:'center', gap:12, maxWidth:360 }, cell: { display:'flex', flexDirection:'column', alignItems:'center' },
+    sound: { fontSize:15, color:'var(--text)' }, english: { fontSize:10, color:'var(--muted)' }, surface: { fontSize:16, color:'var(--text)' } } }
 const PLAYER_TOP_OFFSET = 56      // the app header's height (the header is position sticky, top 0, height 56)
 const PLAYER_FIT = { on: true }
 function playerFitSetEnabled(on) { PLAYER_FIT.on = !!on }
@@ -48109,33 +48128,33 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
             {_tl === 'zh' || _tl === 'yue' ? (
               <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:10 }}>
                 {Array.isArray(pair.segments) && pair.segments.length > 0 ? (
-                  <div style={{ display:'flex', flexWrap:'wrap', justifyContent:'center', gap:12, maxWidth:360 }}>
+                  <div style={tileFont(TILE_FONT_OLD.zh).wrap}>
                     {pair.segments.filter(s => s.type !== 'punct').map((s, si) => (
-                      <div key={si} style={{ display:'flex', flexDirection:'column', alignItems:'center' }}>
-                        <span className={_tl === 'yue' ? 'yue' : 'zh'} {...(_tl === 'yue' ? { lang: 'zh-HK' } : {})} style={{ fontSize:16, color:'var(--text)' }}>{s.surface}</span>
-                        <span className="phon" style={{ fontSize:13, color:'var(--gold)' }}>{s.pinyin || ''}</span>
-                        <span style={{ fontSize:10, color:'var(--muted)' }}>{s.english || ''}</span>
+                      <div key={si} style={tileFont(TILE_FONT_OLD.zh).cell}>
+                        <span className={_tl === 'yue' ? 'yue' : 'zh'} {...(_tl === 'yue' ? { lang: 'zh-HK' } : {})} style={tileFont(TILE_FONT_OLD.zh).surface}>{s.surface}</span>
+                        <span className="phon" style={tileFont(TILE_FONT_OLD.zh).sound}>{s.pinyin || ''}</span>
+                        <span style={tileFont(TILE_FONT_OLD.zh).english}>{s.english || ''}</span>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p className="phon" style={{ fontSize:20, color:'var(--muted)', textAlign:'center', maxWidth:360 }}>{phoneticOf(pair)}</p>
+                  <p className="phon" style={{ fontSize:20, color:tileFontOn() ? 'var(--gold)' : 'var(--muted)', textAlign:'center', maxWidth:360 }}>{phoneticOf(pair)}</p>
                 )}
               </div>
             ) : _tl === 'ja' ? (
               <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:10 }}>
                 {Array.isArray(pair.segments) && pair.segments.length > 0 && (
-                  <div style={{ display:'flex', flexWrap:'wrap', justifyContent:'center', gap:12, maxWidth:360 }}>
+                  <div style={tileFont(TILE_FONT_OLD.ja).wrap}>
                     {pair.segments.map((s, si) => (
-                      <div key={si} style={{ display:'flex', flexDirection:'column', alignItems:'center' }}>
-                        <span className="phon" style={{ fontSize:15, color:'var(--text)' }}>{s.romaji || ''}</span>
-                        <span style={{ fontSize:10, color:'var(--muted)' }}>{s.english || ''}</span>
+                      <div key={si} style={tileFont(TILE_FONT_OLD.ja).cell}>
+                        <span className="phon" style={tileFont(TILE_FONT_OLD.ja).sound}>{s.romaji || ''}</span>
+                        <span style={tileFont(TILE_FONT_OLD.ja).english}>{s.english || ''}</span>
                       </div>
                     ))}
                   </div>
                 )}
                 {(!pair.segments || !pair.segments.length) && (
-                  <p className="phon" style={{ fontSize:20, color:'var(--muted)', textAlign:'center', maxWidth:360 }}>{phoneticOf(pair)}</p>
+                  <p className="phon" style={{ fontSize:20, color:tileFontOn() ? 'var(--gold)' : 'var(--muted)', textAlign:'center', maxWidth:360 }}>{phoneticOf(pair)}</p>
                 )}
               </div>
             ) : pair.words && pair.words.length > 0 ? (() => {
@@ -48187,7 +48206,7 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
             })() : pair.phonetic ? (
               <p className="phon" style={{ fontSize:38, color:'var(--gold)', lineHeight:1.5, maxWidth:360, textAlign:'center' }}>{pair.phonetic}</p>
             ) : (
-              <p className="phon" style={{ fontSize:22, color:'var(--muted)', lineHeight:1.5, maxWidth:360, textAlign:'center' }}>
+              <p className="phon" style={{ fontSize:22, color:tileFontOn() ? 'var(--gold)' : 'var(--muted)', lineHeight:1.5, maxWidth:360, textAlign:'center' }}>
                 {phoneticOf(pair) || pair.target_phonetic || ''}
               </p>
             )}

@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v787"/>
+<meta name="app-version" content="v788"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v787';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v787').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v788';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v788').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -17373,7 +17373,8 @@ function sjobProgress(x, now) {
   const eta = x.status === 'queued' ? 'starting…' : spent > typical * 1.15 ? 'taking longer than usual' : left < 45000 ? 'almost done' : 'about ' + Math.ceil(left / 60000) + ' min left'
   return { pct, eta, spentMin: Math.floor(spent / 60000) }
 }
-function ServerJobsBanner() {
+// the header button (after the cost chip): a badge while tracks are being written, and a dropdown listing every one of them
+function ServerJobsButton() {
   const s = useServerJobs()
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(Date.now())
@@ -17384,25 +17385,38 @@ function ServerJobsBanner() {
     const t = setInterval(() => setNow(Date.now()), 5000)
     return () => { document.removeEventListener('visibilitychange', v); clearInterval(t) }
   }, [])
+  if (!cloudEnabled()) return null
   const running = s.list.filter(x => x.status === 'queued' || x.status === 'running')
   const fresh = s.list.filter(x => (x.status === 'done' || x.status === 'failed') && !s.seenDone.has(x.id))
-  if (!running.length && !fresh.length) return null
+  const recent = s.list.filter(x => (x.status === 'done' || x.status === 'failed') && s.seenDone.has(x.id)).slice(0, 5)
   const name = x => (SJOB_LANG_NAMES[x.lang] || x.lang) + ' ' + (x.mode === 'revision' ? 'Revision' : 'Daily')
-  const dismiss = () => { fresh.forEach(x => s.seenDone.add(x.id)); setOpen(false); sjobsEmit() }
+  const dismiss = () => { fresh.forEach(x => s.seenDone.add(x.id)); sjobsEmit() }
   const lastLine = x => { const l = (x.log || []).filter(m => m && !/^━━/.test(m)).slice(-1)[0] || (x.log || []).slice(-1)[0] || ''; return String(l).replace(/^[▶━\s]+/, '').slice(0, 90) }
+  const badge = running.length ? String(running.length) : fresh.length ? (fresh.some(x => x.status === 'failed') ? '!' : '✓') : ''
+  const badgeColor = running.length ? '#38bdf8' : fresh.some(x => x.status === 'failed') ? '#ef4444' : '#10b981'
+  const row = { padding: '8px 0', borderTop: '1px solid #1e293b' }
   return (
-    <div style={{ position: 'fixed', left: 8, right: 8, bottom: 'calc(8px + env(safe-area-inset-bottom, 0px))', zIndex: 9000, background: '#0f172a', border: '1px solid #334155', borderRadius: 12, padding: '8px 12px', color: '#e2e8f0', fontSize: 12, fontFamily: 'Sarabun,sans-serif', boxShadow: '0 4px 18px rgba(0,0,0,.4)' }}>
-      {running.length > 0 && <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }} onClick={() => setOpen(!open)}>☁️ Writing on the server — you can leave the app{open ? ' (tap to hide details)' : ' (tap for details)'}</div>}
-      {running.map(x => { const p = sjobProgress(x, now); return (
-        <div key={x.id} style={{ marginBottom: 6 }} onClick={() => setOpen(!open)}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b>{name(x)}</b><span style={{ color: '#7dd3fc' }}>{p.pct}% · {p.eta}</span></div>
-          <div style={{ height: 6, borderRadius: 3, background: '#1e293b', overflow: 'hidden', marginTop: 3 }}><div style={{ width: p.pct + '%', height: '100%', background: 'linear-gradient(90deg,#38bdf8,#818cf8)', transition: 'width 1s linear' }} /></div>
-          <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{lastLine(x) || 'starting…'}</div>
-          {open && <div style={{ marginTop: 4, fontSize: 10, color: '#94a3b8', whiteSpace: 'pre-wrap', maxHeight: 120, overflow: 'auto' }}>{(x.log || []).slice(-8).join('\n')}</div>}
-        </div>) })}
-      {fresh.length > 0 && <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ flex: 1 }}>{fresh.map(x => x.status === 'done' ? '✅ ' + name(x) + ' track is ready.' : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')).join(' ')}</span>
-        <button onClick={dismiss} style={{ background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '2px 8px', fontSize: 11 }}>OK</button>
+    <div style={{ position: 'relative', flexShrink: 0 }}>
+      <button onClick={() => { setOpen(o => !o); if (!open) { setNow(Date.now()); serverJobsRefresh() } }} title="Tracks being written on the server" aria-label="Tracks being written on the server"
+        style={{ background: 'var(--surface2)', border: 'none', borderRadius: 8, padding: '4px 8px', display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', color: 'var(--text)', fontSize: 14, position: 'relative' }}>
+        <span>☁️</span>
+        {badge && <span style={{ minWidth: 16, height: 16, borderRadius: 8, background: badgeColor, color: '#0f172a', fontSize: 10, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px' }}>{badge}</span>}
+      </button>
+      {open && <div style={{ position: 'fixed', left: 8, right: 8, top: 62, zIndex: 9000, background: '#0f172a', border: '1px solid #334155', borderRadius: 12, padding: '10px 12px', color: '#e2e8f0', fontSize: 12, fontFamily: 'Sarabun,sans-serif', boxShadow: '0 8px 24px rgba(0,0,0,.5)', maxHeight: '70vh', overflow: 'auto' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+          <b style={{ fontSize: 13 }}>☁️ Tracks on the server</b>
+          <button onClick={() => { dismiss(); setOpen(false) }} style={{ background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '2px 10px', fontSize: 11 }}>Close</button>
+        </div>
+        {!running.length && !fresh.length && !recent.length && <div style={{ color: '#94a3b8', padding: '6px 0' }}>Nothing is being written right now. Use “☁️ Write it on the server” on a scene preview to start a track; you can leave the app while it writes.</div>}
+        {running.map(x => { const p = sjobProgress(x, now); return (
+          <div key={x.id} style={row}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b>{name(x)}</b><span style={{ color: '#7dd3fc' }}>{p.pct}% · {p.eta}</span></div>
+            <div style={{ height: 6, borderRadius: 3, background: '#1e293b', overflow: 'hidden', marginTop: 4 }}><div style={{ width: p.pct + '%', height: '100%', background: 'linear-gradient(90deg,#38bdf8,#818cf8)', transition: 'width 1s linear' }} /></div>
+            <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>{lastLine(x) || 'starting…'}</div>
+          </div>) })}
+        {fresh.map(x => <div key={x.id} style={row}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</div>)}
+        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8' }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>)}
+        {s.error && <div style={{ color: '#fca5a5', marginTop: 6 }}>{s.error}</div>}
       </div>}
     </div>
   )
@@ -18337,6 +18351,7 @@ function Header({ view, onNav, onHome, lastTrackCost, geminiKey, geminiSpend, la
       <LanguageSelector lang={lang || 'th'} onSetLang={onSetLang} onHome={onHome || (() => onNav('dashboard'))} />
       {/* v650 §8: Gemini mark + LAST TRACK creation cost (tap for details). Cumulative spend lives in Settings. */}
       {hasKey && <LastTrackCostChip />}
+      <ServerJobsButton />
       <nav style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
         {items.map(item => (
           <button key={item.id} onClick={() => onNav(item.id)} title={item.label}
@@ -67658,7 +67673,6 @@ function AppRoot() {
   return (
     <React.Fragment>
       <FontStyle />
-      <ServerJobsBanner />
       {lang === 'zh'
         ? <MandarinTeacher lang={lang} onSetLang={onSetLang} />
         : lang === 'yue'

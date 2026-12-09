@@ -116,8 +116,8 @@ const msg = [{ role: 'user', content: 'Segment this Thai sentence into individua
     allHits.length === 0 && zones.every(([a, b]) => b > a) && optCount > 0, allHits.slice(0, 10))
   const fetches = [...src.matchAll(/\bfetch\(\s*([^,\n]{0,90})/g)].map(m => m[1].trim())
   T('I2', 'network calls: ONE Gemini transport (geminiRequest → Gemini REST) plus, from v685, ONE call to the owner\'s Haiku server function (the address saved in Settings, else this site\'s /api/anthropic) for the optional generation model; the only other fetches are Google Cloud TTS (audio, not an LLM)',
-    fetches.filter(f => !/texttospeech\.googleapis\.com/.test(f) && f !== 'anthropicServerUrl()' && f !== 'cloudServerUrl() + path').length === 1 && fetches.filter(f => f === 'cloudServerUrl() + path').length === 1 /* v787: plus ONE call to the owner's /api/sync for the online data copy (not an LLM) */ && fetches.filter(f => f === 'anthropicServerUrl()').length === 1 && /const ANTHROPIC_PROXY_PATH = '\/api\/anthropic'/.test(src) &&
-    /GEMINI_API_BASE \+ modelId/.test(fetches.find(f => !/texttospeech/.test(f) && f !== 'anthropicServerUrl()' && f !== 'cloudServerUrl() + path') || '') &&
+    fetches.filter(f => !/texttospeech\.googleapis\.com/.test(f) && f !== 'anthropicServerUrl()' && f !== 'cloudServerUrl() + path' && f !== 'url').length === 1 && fetches.filter(f => f === 'cloudServerUrl() + path').length === 1 && fetches.filter(f => f === 'url').length === 2 /* v787: plus ONE call to the owner's /api/sync for the online data copy and TWO to its /api/jobs for server tracks (both the owner's own server) */ && fetches.filter(f => f === 'anthropicServerUrl()').length === 1 && /const ANTHROPIC_PROXY_PATH = '\/api\/anthropic'/.test(src) &&
+    /GEMINI_API_BASE \+ modelId/.test(fetches.find(f => !/texttospeech/.test(f) && f !== 'anthropicServerUrl()' && f !== 'cloudServerUrl() + path' && f !== 'url') || '') &&
     /const GEMINI_API_BASE = 'https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/'/.test(src), fetches)
   const loopBody = src.slice(src.indexOf('async function geminiRequest('), src.indexOf('async function geminiGenerate('))
   T('I3', 'no model promotion: the model is fixed once (geminiModelId) before the retry loop and never reassigned; no fallback-model constant exists',
@@ -128,6 +128,7 @@ const msg = [{ role: 'user', content: 'Segment this Thai sentence into individua
   // ── 7. UI: Settings and Header are Gemini-only ──
   { const cr = load('tt.compiled.js', { React })
     const set = RDS.renderToStaticMarkup(React.createElement(cr.Settings, { onBack() {}, geminiKey: KEY, onSaveGeminiKey() {}, geminiSpend: 0.0123, onResetGeminiSpend() {}, gcpTtsKey: '', onSaveGcpTtsKey() {}, geminiBackupKey: '', onSaveGeminiBackupKey() {} })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+      .replace(/☁️ Online copy of your data[\s\S]*?(?=Keep running in the background)/, '')   // v787: the online-copy card (Dec 2026) has its own site access code for the owner's server; the checks below are about the AI model choice
     const hdr = RDS.renderToStaticMarkup(React.createElement(cr.Header, { view: 'dashboard', onNav() {}, geminiKey: KEY, geminiSpend: 0.5, lang: 'th', onSetLang() {} })).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
     T('UI1', 'Settings: one Gemini key + optional backup Gemini key; no provider picker; the saved key value is never rendered; v685: the AI Generation Model choice (Gemini default, Claude Haiku experimental) with no Haiku fields shown while Gemini is selected',
       /Gemini API key/.test(set) && /Backup Gemini key/.test(set) && /gemini-2\.5-flash-lite/.test(set) && !OTHER.test(set) && !set.includes(KEY) && !/AI Provider/.test(set)

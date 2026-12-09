@@ -24,7 +24,7 @@ const SRC = fs.readFileSync('tt.jsx', 'utf8')
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex').slice(0, 16)
 // 8 Dec — two owner changes made AFTER this suite's v781 reference was recorded: แน่นท้อง (265) is glossed "bloated, stuffed" (was "full (after eating)", which is อิ่ม), and ด้านใน (1134) reads "inside, interior (formal)" (the
 // tile is the same: the bracket is dropped). Wherever this suite compares the bank with the v781 reference it puts the v781 text of these two back first, like tests61 does for the other owner glosses.
-const OWNER_8DEC = { 265: 'full (after eating)', 1134: 'inside, interior' }
+const OWNER_8DEC = { 265: 'full (after eating)', 1134: 'inside, interior', 6012: 'thing' }   // 6012: the owner's 9 Dec change (สิ่ง is the abstract thing; tests129)
 let n = 0, fails = 0
 const T = (id, name, pass, detail) => { n++; if (!pass) fails++; console.log((pass ? 'PASS ' : 'FAIL ') + id + '  ' + name + (!pass && detail !== undefined ? '\n      ' + (typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 900) : '')) }
 const flush = async (k = 40) => { for (let i = 0; i < k; i++) await new Promise(r => setImmediate(r)) }
@@ -196,7 +196,7 @@ const tiles = ws => ws.map(w => ({ p: w.p, e: w.e, ph: w.ph }))
     const tableInSentences = []
     SENTENCES.forEach(s => tiles(det(c, s)).forEach(w => { const id = (firstByThai.get(w.p) || {}).id; if (id !== undefined && TABLE[id] !== undefined && w.e !== TABLE[id]) tableInSentences.push(s + ' :: ' + w.p + ' ' + w.e) }))
     T('E4', 'in the twenty test sentences every table word has its table tile', tableInSentences.length === 0 && SENTENCES.some(s => tiles(det(c, s)).some(w => TABLE[(firstByThai.get(w.p) || {}).id] !== undefined)), tableInSentences)
-    T('E5', 'the gloss lookup is the v781 lookup (same entries, same text), kept for the off switch', sha(JSON.stringify(Object.assign({}, c.ev('_GLOSS_LOOKUP').lookup, { [c.ev('_GLOSS_LOOKUP').np('nâaen-tháawng')]: 'full (after eating)' }))) === REF.lookupHash && Object.keys(c.ev('_GLOSS_LOOKUP').lookup).length === REF.lookupKeys)
+    T('E5', 'the gloss lookup is the v781 lookup (same entries, same text), kept for the off switch', sha(JSON.stringify(Object.assign({}, c.ev('_GLOSS_LOOKUP').lookup, { [c.ev('_GLOSS_LOOKUP').np('nâaen-tháawng')]: 'full (after eating)', [c.ev('_GLOSS_LOOKUP').np('sìng')]: 'thing' }))) === REF.lookupHash && Object.keys(c.ev('_GLOSS_LOOKUP').lookup).length === REF.lookupKeys)
     const enBad = []
     TOKEN_LISTS.forEach((l, i) => { const out = enrichmentOf(c, l); out.forEach((e, k) => { const was = REF.enrich[i].out[k]; if (e === was) return
       // a changed tile must be a table word's (the lookup picks the word by its phonetic) or a half bracket repaired

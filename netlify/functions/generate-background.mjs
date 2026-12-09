@@ -22,6 +22,12 @@ export default async (req) => {
     if (!Array.isArray(vocab) || !vocab.length) throw new Error("your word list is not online yet: open the app once with the online copy turned on");
     eng = loadEngine(L);
     const api = eng.api, model = api.GEMINI_DEFAULT_MODEL;
+    // Claude Haiku chosen on the phone: the run writes through this site's own Claude server, with the same site access code
+    if (job.genPref && job.genPref.model === "claude-haiku-5-5" && process.env.LT_ACCESS_CODE && process.env.URL) {
+      api.aiSetGenerationPreference({ ...job.genPref, serverUrl: process.env.URL.replace(/\/+$/, "") + "/api/anthropic" });
+      api.aiSetAnthropicAccess(process.env.LT_ACCESS_CODE);
+      L("Model: Claude Haiku 5.5 (writing steps); checks and pronunciation stay on Gemini, as on the phone");
+    }
     L("▶ " + (job.label || job.lang + " " + job.mode) + " · engine " + api.APP_VERSION);
     let out;
     if (job.lang === "th") {

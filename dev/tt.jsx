@@ -25295,6 +25295,7 @@ function finaliseThaiTrackPhonetics(pairs, lex, onLog) {
   const out = (pairs || []).map(p => {
     if (!p || !p.thai || !/[\u0E00-\u0E7F]/.test(p.thai)) return p
     p = thaiTimeRepairPair(p)      // v787: the clock time's a.m. / p.m. is written into the English and the cue
+    p = thaiCueShapeRepairPair(p)  // v787: a broken cue (narration, "tell him to tell him", over-long …) is rebuilt from the English
     stats.pairs++
     const q = { ...p }
     let missing = []
@@ -52535,6 +52536,28 @@ function thaiPlayerPairs(track) {
   return hit
 }
 // objective problems in the English / the cue of one pair (the cue ones need p.prompt, so partial callers skip them)
+// the cue contract (a second-person instruction that stands alone): the faults the owner kept finding in saved tracks. They are REPAIRED (the cue is
+// rebuilt from the line's own English, no paid call) rather than refused, so a good line is never lost to a bad cue.
+function thaiCueShapeProblems(prompt) {
+  const out = [], pr = String(prompt || '')
+  if (!pr || !THAI_FIXES.on || !cueClarityOn()) return out
+    if (/\b(?:tell|ask)\s+\w+\s+to\s+(?:tell|ask)\s+(?:him|her)\b/i.test(pr)) out.push({ id: 'CUE_TELL_TELL', why: 'the cue says "tell him to tell him" — one instruction to the speaker' })
+    if (/\b(?:he|she|it)\s+don't\b|\bthey\s+doesn't\b/i.test(pr)) out.push({ id: 'CUE_THIRD_PERSON_DONT', why: 'cue grammar: "he / she don\'t"' })
+    if (/^(?:He|She|They)\s+[a-z]+/.test(pr.trim())) out.push({ id: 'CUE_NARRATION', why: 'the cue narrates ("He points out…") — it is an instruction to the speaker (Say / Ask / Tell …)' })
+    if (/\bsay\s+(?:yes,\s*|no,\s*)?you\s+(?:did|do|have|will|can|are)\s*[,.]/i.test(pr)) out.push({ id: 'CUE_SAY_YOU_DID', why: 'the cue says "Say you did" — it must say WHAT you did, so it makes sense on its own' })
+    if (/^(?:Ask|Say|Tell)\b[^:]{0,14}:\s*\S/.test(pr.trim())) out.push({ id: 'CUE_COLON_QUOTE', why: 'the cue quotes the sentence ("Ask: …") — it gives the answer away' })
+    if (/^say\s+(?:can|could|do|does|did|is|are|will|would|should|shall)\s+(?:you|i|we|he|she|it|they)\b/i.test(pr.trim())) out.push({ id: 'CUE_SAY_QUESTION', why: 'a question is "Ask …", not "Say can you …"' })
+    if (pr.trim().split(/\s+/).length > 16) out.push({ id: 'CUE_TOO_LONG', why: 'the cue is over 16 words — one or two speaking acts, at most 14 words' })
+  return out
+}
+function thaiCueShapeRepairPair(p) {
+  if (!p || !THAI_FIXES.on || !cueClarityOn() || !p.prompt || !p.english) return p
+  if (!thaiCueShapeProblems(p.prompt).length) return p
+  const cx = cueClarityCtx('th')
+  const cc = cueFromEnglish('th', p.english, p.thai, { ...cx, addr: cx.addrOf(p) })
+  if (!cc || thaiCueShapeProblems(cc).length || thaiCueFormProblems({ ...p, prompt: cc }).length) return p
+  return { ...p, prompt: cc, _cueShapeRepaired: true }
+}
 function thaiTrackFixesProblems(p) {
   const out = []
   if (!THAI_FIXES.on || !p) return out
@@ -52550,15 +52573,6 @@ function thaiTrackFixesProblems(p) {
     }
     if (/^(?:Tell|Ask|Say)\s+(?:him|her)\b/.test(en) && !/บอก|ถาม|ให้|อย่า|ช่วย|ขอ|พูด/.test(th))
       out.push({ id: 'TRANSLATION_IS_CUE', code: 'CUE_MISMATCH', why: 'the English is a copy of the cue ("' + en.slice(0, 40) + '…") — it must translate the Thai sentence' })
-  }
-  if (pr) {
-    if (/\b(?:tell|ask)\s+\w+\s+to\s+(?:tell|ask)\s+(?:him|her)\b/i.test(pr)) out.push({ id: 'CUE_TELL_TELL', code: 'CUE_MISMATCH', why: 'the cue says "tell him to tell him" — one instruction to the speaker' })
-    if (/\b(?:he|she|it)\s+don't\b|\bthey\s+doesn't\b/i.test(pr)) out.push({ id: 'CUE_THIRD_PERSON_DONT', code: 'CUE_MISMATCH', why: 'cue grammar: "he / she don\'t"' })
-    if (/^(?:He|She|They)\s+[a-z]+/.test(pr.trim())) out.push({ id: 'CUE_NARRATION', code: 'CUE_MISMATCH', why: 'the cue narrates ("He points out…") — it is an instruction to the speaker (Say / Ask / Tell …)' })
-    if (/\bsay\s+(?:yes,\s*|no,\s*)?you\s+(?:did|do|have|will|can|are)\s*[,.]/i.test(pr)) out.push({ id: 'CUE_SAY_YOU_DID', code: 'CUE_MISMATCH', why: 'the cue says "Say you did" — it must say WHAT you did, so it makes sense on its own' })
-    if (/^(?:Ask|Say|Tell)\b[^:]{0,14}:\s*\S/.test(pr.trim())) out.push({ id: 'CUE_COLON_QUOTE', code: 'CUE_MISMATCH', why: 'the cue quotes the sentence ("Ask: …") — it gives the answer away' })
-    if (/^say\s+(?:can|could|do|does|did|is|are|will|would|should|shall)\s+(?:you|i|we|he|she|it|they)\b/i.test(pr.trim())) out.push({ id: 'CUE_SAY_QUESTION', code: 'CUE_MISMATCH', why: 'a question is "Ask …", not "Say can you …"' })
-    if (pr.trim().split(/\s+/).length > 16) out.push({ id: 'CUE_TOO_LONG', code: 'CUE_MISMATCH', why: 'the cue is over 16 words — one or two speaking acts, at most 14 words' })
   }
   return out
 }

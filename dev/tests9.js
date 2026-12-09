@@ -140,7 +140,7 @@ async function recover(env, targetThai, o) {
   const tp = x => c.thaiTimeExpressionProblems(x).length
   const tuen = [L('A', 'พรุ่งนี้ผมต้องตื่นเช้าครับ', 'I have to wake up early tomorrow.', 'He says he has to wake up early tomorrow'),
                 L('B', 'คืนนี้นอนสองทุ่มนะคะ', 'Go to bed at 8 p.m. tonight.', 'She tells him to go to bed at eight tonight'),
-                L('A', 'ครับ ผมจะตื่นหกโมงครับ', 'OK, I will wake up at six.', 'He says he will wake up at six')]
+                L('A', 'ครับ ผมจะตื่นหกโมงเช้าครับ', 'OK, I will wake up at 6 a.m.', 'He says he will wake up at six in the morning')]
   const rG = await recover(env, 'ตื่น', { replacements: { 'ตื่น': [tuen] } })
   T('G', 'สองทุ่ม (8 p.m.) is valid Thai: the guard passes it and the recovery is accepted (target ตื่น, not ยี่สิบ)',
     rG.rec.resolved && (rG.rec.attempts[0].lines || []).some(l => /สองทุ่ม/.test(l)) &&

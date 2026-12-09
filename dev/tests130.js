@@ -71,14 +71,21 @@ const bad = [
   ['อย่าเสียใจเลยครับ คืนนี้ออกไปกินอาหารญี่ปุ่นกันไหม', "Don't be sad. Shall we go out for Japanese food tonight?", "Ask: Don't be sad. Shall we go out for Japanese food tonight?", 'CUE_COLON_QUOTE'],
   ['ขอดูรูปได้ไหมคะ', 'Can I look at the photo?', 'Say can you look at the photo.', 'CUE_SAY_QUESTION'],
   ['ผมไม่ชอบสิ่งที่เผ็ดครับ', 'x', 'Tell her that if you want, at your convenience when you are free, you could possibly help him carry all of the heavy bags into the house today.', 'CUE_TOO_LONG']]
-bad.forEach(([th, en, pr, id], i) => T('C' + (i + 1), 'refused ' + id + ': ' + pr.slice(0, 44), lp(th, en, pr).includes(id), lp(th, en, pr)))
+const csp = pr => c.ev('thaiCueShapeProblems')(pr).map(x => x.id)
+const crep = (th, en, pr) => c.ev('thaiCueShapeRepairPair')({ thai: th, english: en, prompt: pr, speaker: 'A' })
+bad.forEach(([th, en, pr, id], i) => {
+  if (id === 'TRANSLATION_IS_CUE') return T('C' + (i + 1), 'refused ' + id + ': ' + pr.slice(0, 44), lp(th, en, pr).includes(id), lp(th, en, pr))
+  const r = crep(th, en, pr)
+  T('C' + (i + 1), 'flagged ' + id + ' and rebuilt from the English (never refused): ' + pr.slice(0, 40),
+    csp(pr).includes(id) && !lp(th, en, pr).includes(id) && (r.prompt === pr || csp(r.prompt).length === 0), { flagged: csp(pr), cue: r.prompt })
+})
 const ok = [
   ['ผมไม่รู้ว่านี่หมายถึงอะไรครับ', "I don't know what this means.", "Say you don't know what this means."],
   ['บอกผมนะครับ', 'Tell me, okay?', 'Ask her to tell you.'],
   ['ถามเขาได้ไหมครับ', 'Can I ask him?', 'Ask if you can ask him.'],
   ['ได้ครับ ผมจะโทรไปห้าโมงเย็น', "Sure, I'll call at 5 p.m.", 'Say sure, you will call at 5 p.m.'],
   ['ผมคิดว่าคุณควรไปครับ', 'I think you should go.', 'Tell her you think she should go, then ask if she wants to come along.']]
-ok.forEach(([th, en, pr], i) => T('C' + (bad.length + i + 1), 'allowed: ' + pr.slice(0, 50), lp(th, en, pr).length === 0, lp(th, en, pr)))
+ok.forEach(([th, en, pr], i) => T('C' + (bad.length + i + 1), 'allowed: ' + pr.slice(0, 50), lp(th, en, pr).length === 0 && csp(pr).length === 0 && crep(th, en, pr).prompt === pr, { lp: lp(th, en, pr), csp: csp(pr) }))
 // ═ D ═
 const G = c.ev('thaiTrackFixesGuide')()
 T('D1', 'the guide line names the clock rule with its Thai examples (ห้าโมงเย็น 5 p.m., สามทุ่ม 9 p.m.)', /ห้าโมงเย็น/.test(G) && /สามทุ่ม/.test(G) && /a\.m\./.test(G), G)

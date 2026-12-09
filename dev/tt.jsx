@@ -17289,7 +17289,7 @@ async function serverJobStart(o) {
   if (!o.apiKey) throw new Error('No Gemini key is saved on this device.')
   await cloudSyncNow('job')                                                // the server reads your words from the online copy: bring it up to date first
   if (CLOUD.lastError) throw new Error(CLOUD.lastError)
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lt-access': code }, body: JSON.stringify({ lang: o.lang, mode: o.mode, label: o.label, apiKey: o.apiKey, payload: sjobsClean(o.payload) }) })
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lt-access': code }, body: JSON.stringify({ lang: o.lang, mode: o.mode, label: o.label, apiKey: o.apiKey, genPref: aiGenerationPreference(), payload: sjobsClean(o.payload) }) })
   let j = null; try { j = await r.json() } catch (e) {}
   if (!r.ok) throw new Error((j && (j.message || j.error)) || ('Server answered ' + r.status))
   SJOBS.list = [{ id: j.id, lang: o.lang, mode: o.mode, label: o.label, status: 'queued', createdAt: new Date().toISOString(), log: [] }].concat(SJOBS.list)
@@ -18237,6 +18237,7 @@ const Icon = ({ name, size = 18, color = 'currentColor' }) => {
     trend: 'M23 6l-9.5 9.5-5-5L1 18',
     check: 'M20 6L9 17l-5-5',
     x: 'M18 6L6 18M6 6l12 12',
+    menu: 'M4 6h16M4 12h16M4 18h16',   // v789: the header menu button
     send: 'M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z',
     arrow_left: 'M19 12H5M12 19l-7-7 7-7',
     bookmark: 'M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z',
@@ -18296,6 +18297,31 @@ function LanguageSelector({ lang, onSetLang, onHome }) {
   )
 }
 
+// v789: the header's screen buttons in one dropdown (☰). Tapping an entry opens that screen; tapping outside or the button again closes it.
+function HeaderMenu({ items, view, onNav }) {
+  const [open, setOpen] = useState(false)
+  const active = items.some(item => item.id === view)
+  return (
+    <div style={{ position: 'relative' }}>
+      <button onClick={() => setOpen(!open)} title="Menu" aria-label="Menu" aria-expanded={open}
+        style={{ padding: '6px 8px', borderRadius: 8, border: 'none', cursor: 'pointer', background: open || active ? 'var(--surface2)' : 'transparent', color: active ? 'var(--gold)' : 'var(--muted)', transition: 'all 0.15s' }}>
+        <Icon name={open ? 'x' : 'menu'} size={20} />
+      </button>
+      {open && <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 199 }} />}
+      {open && (
+        <div role="menu" style={{ position: 'absolute', right: 0, top: 'calc(100% + 8px)', zIndex: 200, minWidth: 180, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 6, boxShadow: '0 10px 30px rgba(0,0,0,0.45)' }}>
+          {items.map(item => (
+            <button key={item.id} role="menuitem" title={item.label} onClick={() => { setOpen(false); onNav(item.id) }}
+              style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', padding: '11px 12px', borderRadius: 8, border: 'none', cursor: 'pointer', textAlign: 'left', fontSize: 15, background: view === item.id ? 'var(--surface2)' : 'transparent', color: view === item.id ? 'var(--gold)' : 'var(--text)' }}>
+              <Icon name={item.icon} size={18} />
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 function Header({ view, onNav, onHome, lastTrackCost, geminiKey, geminiSpend, lang, onSetLang }) {
   const items = [
     { id: 'lessons', icon: 'pencil', label: 'Lessons' },
@@ -18316,13 +18342,9 @@ function Header({ view, onNav, onHome, lastTrackCost, geminiKey, geminiSpend, la
       {/* v650 §8: Gemini mark + LAST TRACK creation cost (tap for details). Cumulative spend lives in Settings. */}
       {hasKey && <LastTrackCostChip />}
       <ServerJobsButton />
+      {/* v789 — the owner (9 Dec): the screen buttons (Lessons, Words, Add, Settings, Data) live in one ☰ menu instead of a row of icons */}
       <nav style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-        {items.map(item => (
-          <button key={item.id} onClick={() => onNav(item.id)} title={item.label}
-            style={{ padding: '6px 8px', borderRadius: 8, border: 'none', cursor: 'pointer', background: view === item.id ? 'var(--surface2)' : 'transparent', color: view === item.id ? 'var(--gold)' : 'var(--muted)', transition: 'all 0.15s' }}>
-            <Icon name={item.icon} size={18} />
-          </button>
-        ))}
+        <HeaderMenu items={items} view={view} onNav={onNav} />
       </nav>
     </header>
   )

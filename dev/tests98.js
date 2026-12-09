@@ -51,7 +51,9 @@ async function open(lang, storage, o) {
 const btns = r => r.root.findAll(x => x.type === 'button')
 const byTitle = (r, t) => btns(r).find(b => b.props.title === t)
 const byText = (r, rx) => btns(r).find(b => rx.test(ti(b).replace(/\s+/g, ' ')))
-const click = async (r, rx) => { const b = typeof rx === 'string' ? byTitle(r, rx) : byText(r, rx); if (!b) return false; await TR.act(async () => { b.props.onClick(); await flush(60) }); return true }
+// TEST CHANGED (9 Dec, v789): a header screen button (Words, Settings, ...) is now an entry of the ☰ menu; when it is not on screen, open the menu first
+const click = async (r, rx) => { if (typeof rx === 'string' && !byTitle(r, rx) && byTitle(r, 'Menu')) await TR.act(async () => { byTitle(r, 'Menu').props.onClick(); await flush(2) })
+  const b = typeof rx === 'string' ? byTitle(r, rx) : byText(r, rx); if (!b) return false; await TR.act(async () => { b.props.onClick(); await flush(60) }); return true }
 const input = (r, rx) => r.root.findAll(x => (x.type === 'input' || x.type === 'textarea') && rx.test(String(x.props.placeholder || '')))[0]
 const type = async (r, rx, v) => { const i = input(r, rx); if (!i) return false; await TR.act(async () => { i.props.onChange({ target: { value: v } }); await flush(5) }); return true }
 const stored = (c, k) => { const v = c.localStorage.getItem(k); return v == null ? null : JSON.parse(v) }
@@ -69,13 +71,16 @@ const progressed = (c, lang, k) => initOf(c, lang).map((w, i) => i < k ? { ...w,
   // ═════ H — the header ═════
   {
     const titles = async lang => { const cx = load(FILE, { React }); cx.console.info = () => {}; let r; await TR.act(async () => { r = TR.create(React.createElement(cx.Header, { view: 'dashboard', onNav() {}, geminiKey: '', geminiSpend: 0, lang, onSetLang() {} })); await flush(5) })
-      const t = btns(r).map(b => b.props.title).filter(Boolean); await TR.act(async () => { r.unmount() }); return t }
+      // TEST CHANGED (9 Dec, v789): the screen buttons are now entries of the header's ☰ menu (owner); open it first, then read the entries
+      await TR.act(async () => { r.root.findAll(x => x.type === 'button' && x.props.title === 'Menu')[0].props.onClick(); await flush(2) })
+      const t = btns(r).map(b => b.props.title).filter(x => x && x !== 'Menu'); await TR.act(async () => { r.unmount() }); return t }
     const th = await titles('th'), none = await titles(undefined)
     T('H1', 'Thai keeps all five header buttons, Lessons first', th.join() === 'Lessons,Words,Add,Settings,Data' && none.join() === th.join(), th)
     const others = []; for (const l of LANGS) others.push(await titles(l))      // one after the other (react-test-renderer does not allow overlapping act calls)
     T('H2', 'Japanese, Mandarin and Cantonese have four buttons and NO Lessons button (a button that leads nowhere is worse than none)', others.every(t => t.join() === 'Words,Add,Settings,Data'), others)
     const lv = []
-    for (const lang of LANGS) { const o = await open(lang); await TR.act(async () => { o.r.root.findAll(x => x.type === 'button' && x.props.title === 'Words')[0].props.onClick(); await flush(20) })
+    for (const lang of LANGS) { const o = await open(lang); await TR.act(async () => { o.r.root.findAll(x => x.type === 'button' && x.props.title === 'Menu')[0].props.onClick(); await flush(2) })   // v789: open the ☰ menu first
+      await TR.act(async () => { o.r.root.findAll(x => x.type === 'button' && x.props.title === 'Words')[0].props.onClick(); await flush(20) })
       const cx = o.c; const el = React.createElement(cx.NonThaiExtraView, { view: 'lessons', lang, onBack() {}, ctx: { vocab: [], saveVocab() {} } }); let r2; await TR.act(async () => { r2 = TR.create(el) }); lv.push(ti(r2.root).replace(/\s+/g, ' ')); await TR.act(async () => { o.r.unmount() }) }
     T('H3', 'if the Lessons view is somehow requested the page says plainly that Lessons exist only in the Thai profile, with a way back; no other view uses that fallback any more',
       lv.every((t, i) => t.includes('Lessons is not available for ' + NAME[LANGS[i]] + ' yet') && /Back to the/.test(t)) && Object.keys(c0.ev('TH_ONLY_VIEWS')).join() === 'lessons')

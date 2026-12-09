@@ -11,7 +11,8 @@
 //     cache_control {type:"ephemeral"} for prompt caching, at most 4), adaptive thinking,
 //     output_config.effort and output_config.format (json_schema). temperature / top_p / top_k / tools / stream are dropped.
 //   • no retries here (maxRetries: 0): the app retries rate limits / overload itself so every attempt is logged and costed
-//   • same-origin only (no CORS headers are added)
+//   • cross-origin calls are answered only to the origins in LT_ALLOWED_ORIGINS (default https://mrkleinman.github.io, where the app is hosted);
+//     any other origin gets no CORS headers, so a browser on another site cannot read the answer (the access code is still required)
 //   • Netlify requires an Edge Function to send its response headers within ~40 s; a long Haiku answer (adaptive thinking,
 //     up to 16000 tokens) can take longer. Once the request is validated, the function therefore answers 200 at once and
 //     keeps the connection alive with spaces until Anthropic replies, then writes the JSON (leading spaces are valid JSON
@@ -110,4 +111,20 @@ export async function handleAnthropicProxy(request, { getEnv, Anthropic: SDK, ke
   return new Response(stream, { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
 
-export default async (request) => handleAnthropicProxy(request, { getEnv: (k) => Netlify.env.get(k), Anthropic });
+// CORS for the app on GitHub Pages: the page calls this function on the Netlify site, so the browser needs the Allow-Origin answer.
+export function corsHeadersFor(request, getEnv) {
+  const allowed = String(getEnv("LT_ALLOWED_ORIGINS") || "https://mrkleinman.github.io").split(",").map((x) => x.trim()).filter(Boolean);
+  const origin = request.headers.get("origin") || "";
+  if (!origin || !allowed.includes(origin)) return null;
+  return { "Access-Control-Allow-Origin": origin, "Vary": "Origin", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "content-type, x-lt-access", "Access-Control-Max-Age": "600" };
+}
+export async function handleWithCors(request, deps) {
+  const cors = corsHeadersFor(request, deps.getEnv);
+  if (request.method === "OPTIONS") return new Response(null, { status: cors ? 204 : 403, headers: cors || {} });
+  const res = await handleAnthropicProxy(request, deps);
+  if (!cors) return res;
+  const headers = new Headers(res.headers);
+  for (const k of Object.keys(cors)) headers.set(k, cors[k]);
+  return new Response(res.body, { status: res.status, headers });
+}
+export default async (request) => handleWithCors(request, { getEnv: (k) => Netlify.env.get(k), Anthropic });

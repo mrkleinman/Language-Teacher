@@ -28,6 +28,11 @@ export default async (req) => {
       const runId = api.aiBeginRun("daily-track");
       out = await api.thaiServerTrack({ ...payload, mode: job.mode, vocab, apiKey: b.apiKey, model, L });
       try { const u = api.aiUsageSummary(runId); job.costUsd = u && u.costUsd; job.requests = u && u.total; } catch (e) {}
+    } else if (job.lang === "ja" || job.lang === "zh") {
+      const tracks = (await dataStore().get(LANG_KEYS[job.lang].tracks, { type: "json" })) || [];
+      const fn = job.lang === "ja" ? api.jaServerTrack : api.zhServerTrack;
+      out = await fn({ ...payload, trackMode: payload.trackMode || job.mode, vocab, tracks, apiKey: b.apiKey, model, L });
+      try { const u = api.aiUsageSummary(out && out.runId); job.costUsd = u && u.costUsd; job.requests = u && u.total; } catch (e) {}
     } else throw new Error("this language cannot be written on the server yet");
     const track = out && out.track;
     if (!track) throw new Error("no track was made" + (out && out.stop ? " (" + out.stop + ")" : ""));

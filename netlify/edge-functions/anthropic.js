@@ -16,7 +16,7 @@
 //     up to 16000 tokens) can take longer. Once the request is validated, the function therefore answers 200 at once and
 //     keeps the connection alive with spaces until Anthropic replies, then writes the JSON (leading spaces are valid JSON
 //     whitespace). An Anthropic error is written as {"type":"error","status":<HTTP status>,"error":{type,message}}.
-import Anthropic from "npm:@anthropic-ai/sdk@0.133.0";
+import Anthropic from "@anthropic-ai/sdk";   // installed from package.json (Netlify no longer bundles npm: specifiers)
 
 const ALLOWED_MODELS = ["claude-haiku-5-5"];
 const MAX_TOKENS_CEILING = 16000;

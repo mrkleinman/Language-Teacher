@@ -1,0 +1,10 @@
+{
+  "name": "language-teacher",
+  "private": true,
+  "type": "module",
+  "description": "Static app (index.html) plus Netlify server functions (netlify/functions, netlify/edge-functions)",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.12",
+    "@anthropic-ai/sdk": "0.133.0"
+  }
+}

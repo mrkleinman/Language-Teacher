@@ -16660,6 +16660,7 @@ async function stGet(key) {
 }
 async function stSet(key, val) {
   const json = JSON.stringify(val)
+  try { cloudNoteWrite(key) } catch (e) {}     // a data key is sent to the online copy a few seconds later
   try { await window.storage.set(key, json) } catch {}
   let ok = false
   try { localStorage.setItem(key, json); ok = true } catch {}
@@ -16890,6 +16891,287 @@ function aiHoldTab() {
     clearTimeout(AI_TAB_LOCK_IDLE)
     AI_TAB_LOCK_IDLE = setTimeout(() => { const r = AI_TAB_LOCK; AI_TAB_LOCK = null; AI_TAB_LOCK_REQ = false; try { r && r() } catch (e) {} }, 4 * 60 * 1000)   // released 4 minutes after the last request
   } catch (e) {}
+}
+
+// ══ ONLINE COPY OF YOUR DATA (Dec 2026) ═════════════════════════════════════════════════════════════════════════════════
+// Owner: "I just want my data to be online so I don't lose it". The learner's data (words and their progress, tracks, daily-new slots, grammar progress, Listening versions
+// and history, a few preferences) is copied to the site's server function /api/sync (Netlify Blobs, locked by the site access code) and kept in step on every device:
+//  · a sync round lists the server's versions (one small request), and for each data key that changed here or there since the last round, reads the server copy,
+//    MERGES it with this device's copy and writes the result to both. Nothing is overwritten blindly: the server only takes a write that is based on the version
+//    this device last saw (If-Match); if another device wrote in between, the round reads again and merges again.
+//  · the merge is three-way, per item: the base is what this device and the server last agreed on (kept as short hashes, per item). A word, track, grammar record or
+//    Listening entry changed only on one side takes that side; changed on both, the one with more progress wins (the same rule the multi-tab saving uses); an item
+//    deleted on one side and untouched on the other goes; anything new on either side is kept. First sync on a new device (no base): every item from both sides is kept,
+//    and for a word on both, the copy with more progress.
+//  · rounds run when the app opens (before the first screen, up to 2.5 s), a few seconds after any save of a data key, when the app comes back to the front, and
+//    every 2 minutes while it is open. Screens that are open take the new data the same way they take another tab's save.
+//  · never synced: keys, access codes, caches, a generation's recovery saves, device choices (language shown, keep-awake mode), developer/benchmark data.
+const CLOUD_ON_KEY = 'tt-cloud-on'            // this device only: 'off' stops syncing here
+const CLOUD_URL_KEY = 'tt-cloud-url'          // this device only: the server address when the app is not served by the server itself (e.g. GitHub Pages)
+const CLOUD_STATE_KEY = 'tt-cloud-state'      // this device only: per key, the server version and the per-item hashes last agreed on
+const CLOUD = { guess: '', running: null, again: false, timer: null, tick: null, state: null, lastOk: 0, lastError: '', lastNote: '', subs: new Set(), started: false }
+const CLOUD_FIXED_KEYS = ['tt-vocab', 'tt-tracks', 'tt-ja-vocab', 'tt-ja-tracks', 'tt-zh-vocab', 'tt-zh-tracks', 'tt-yue-vocab', 'tt-yue-tracks',
+  'tt-daily-new', 'tt-ja-daily-new', 'tt-zh-daily-new', 'tt-yue-daily-new', 'tt-ja-grammar-srs', 'tt-ja-register', 'tt-completed-lessons', 'tt-listening-v1',
+  'tt-listening-attempts-th', 'tt-listening-attempts-ja', 'tt-listening-attempts-zh', 'tt-listening-attempts-yue',
+  'tt-speed', 'tt-listen-speed', 'tt-generation-model', 'tt-th-gen2', 'tt-ja-gen2', 'tt-zh-gen2']
+const CLOUD_KEY_SET = new Set(CLOUD_FIXED_KEYS)
+function cloudIsDataKey(key) { return CLOUD_KEY_SET.has(String(key)) }
+// how a key's value is merged: 'list' (items with an id), 'map' (an object of records; depth 2 = lang → track → versions), 'set' (a list of plain values), 'whole'
+function cloudSpec(key) {
+  if (/^tt-((ja|zh|yue)-)?vocab$/.test(key)) return { kind: 'list', idOf: stWordId, newer: ST_VOCAB_OPTS.newer }
+  if (/^tt-((ja|zh|yue)-)?tracks$/.test(key)) return { kind: 'list', idOf: stTrackId, order: stTrackOrder, cap: 20, newer: (t, m) => !!(t && t.rated) && !(m && m.rated) }
+  if (/^tt-listening-attempts-/.test(key)) return { kind: 'list', idOf: a => a && a.attemptId }
+  if (key === 'tt-ja-grammar-srs') return { kind: 'map', depth: 1, newer: ST_PROGRESS_OPTS.newer }
+  if (key === 'tt-listening-v1') return { kind: 'map', depth: 2 }
+  if (key === 'tt-completed-lessons') return { kind: 'set' }
+  return { kind: 'whole' }
+}
+// a short hash of a JSON text (53-bit, base 36): enough to tell "the same" from "changed" for one item
+function cloudHash(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57
+  for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677) }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)
+}
+const CLOUD_SEP = '\u0001'
+// the value as units: id → item (Map, in the value's own order)
+function cloudUnits(spec, v) {
+  const m = new Map()
+  if (v == null) return m
+  if (spec.kind === 'list' && Array.isArray(v)) { v.forEach(x => { if (x == null) return; const id = spec.idOf(x); if (id != null) m.set(String(id), x) }); return m }
+  if (spec.kind === 'set' && Array.isArray(v)) { v.forEach(x => m.set(stJson(x), x)); return m }
+  if (spec.kind === 'map' && v && typeof v === 'object' && !Array.isArray(v)) {
+    Object.keys(v).forEach(k => {
+      const inner = v[k]
+      if (spec.depth === 2 && inner && typeof inner === 'object' && !Array.isArray(inner)) Object.keys(inner).forEach(k2 => m.set(k + CLOUD_SEP + k2, inner[k2]))
+      else m.set(k, inner)
+    })
+    return m
+  }
+  m.set('', v)        // 'whole', or a value of an unexpected shape: one unit
+  return m
+}
+function cloudFromUnits(spec, units, shapeOf) {
+  if (spec.kind === 'whole' || (units.size === 1 && units.has('') )) return units.has('') ? units.get('') : null
+  if (spec.kind === 'map') {
+    const o = {}
+    units.forEach((x, id) => { const i = id.indexOf(CLOUD_SEP); if (spec.depth === 2 && i >= 0) { const a = id.slice(0, i), b = id.slice(i + 1); (o[a] = o[a] && typeof o[a] === 'object' ? o[a] : {})[b] = x } else o[id] = x })
+    return o
+  }
+  let list = [...units.values()]
+  if (spec.order) list = list.slice().sort(spec.order)
+  if (spec.cap && list.length > spec.cap) list = spec.order ? list.slice(list.length - spec.cap) : list.slice(0, spec.cap)
+  return list
+}
+function cloudHashes(units) { const h = {}; units.forEach((x, id) => { h[id] = cloudHash(stJson(x)) }); return h }
+// three-way merge of this device (local) and the server (remote) against the last agreed base (id → hash). Pure.
+function cloudMerge(spec, base, local, remote) {
+  const b = base || {}, L = cloudUnits(spec, local), R = cloudUnits(spec, remote), out = new Map()
+  const pick = (l, r) => (spec.newer && spec.newer(r, l)) ? r : (spec.newer && spec.newer(l, r)) ? l : (stStamp(r) > stStamp(l) ? r : l)
+  const ids = [...L.keys()]; R.forEach((x, id) => { if (!L.has(id)) ids.push(id) })   // this device's order first, then what only the server has
+  ids.forEach(id => {
+    const inL = L.has(id), inR = R.has(id), bh = b[id]
+    if (inL && inR) {
+      const l = L.get(id), r = R.get(id), lh = cloudHash(stJson(l)), rh = cloudHash(stJson(r))
+      out.set(id, lh === rh ? l : lh === bh ? r : rh === bh ? l : pick(l, r))
+    } else if (inL) {
+      const l = L.get(id); if (bh === undefined || cloudHash(stJson(l)) !== bh) out.set(id, l)    // new here, or changed here after the server dropped it; else deleted elsewhere
+    } else {
+      const r = R.get(id); if (bh === undefined || cloudHash(stJson(r)) !== bh) out.set(id, r)
+    }
+  })
+  if (spec.kind === 'whole' && local != null && remote != null && !out.size) out.set('', local)
+  const value = cloudFromUnits(spec, out)
+  return { value, hashes: cloudHashes(cloudUnits(spec, value)) }
+}
+// ── device-local settings and state ─────────────────────────────────────────────────────────────────────────────
+function cloudEnabled() { try { return localStorage.getItem(CLOUD_ON_KEY) !== 'off' } catch (e) { return true } }
+function cloudSetEnabled(on) { try { localStorage.setItem(CLOUD_ON_KEY, on ? 'on' : 'off') } catch (e) {}; cloudEmit(); if (on) cloudSyncSoon(200) }
+function cloudServerUrl() {
+  let u = ''; try { u = String(localStorage.getItem(CLOUD_URL_KEY) || '').trim() } catch (e) {}
+  if (/^https:\/\/[^\s/]+/.test(u)) return u.replace(/\/+$/, '') + '/api/sync'
+  try { if (/\.github\.io$/i.test(location.hostname)) return CLOUD.guess ? CLOUD.guess + '/api/sync' : '' } catch (e) {}   // GitHub Pages has no server functions
+  return '/api/sync'
+}
+// no address given: a Netlify site already saved as the Claude server (Settings → AI Generation Model) is the same site, so its address is used
+async function cloudGuessServer() {
+  try { const p = await stGet(AI_GEN_PREF_KEY); const u = p && p.serverUrl ? new URL(p.serverUrl) : null; CLOUD.guess = u && /\.netlify\.app$/i.test(u.hostname) ? u.origin : '' } catch (e) { CLOUD.guess = '' }
+}
+function cloudSetServer(u) {
+  const s = String(u || '').trim().replace(/\/api\/sync\/?$/, '').replace(/\/+$/, '')
+  try { if (s) localStorage.setItem(CLOUD_URL_KEY, s); else localStorage.removeItem(CLOUD_URL_KEY) } catch (e) {}
+  CLOUD.state = null; cloudEmit(); cloudSyncSoon(200)
+  return /^https:\/\/[^\s/]+/.test(s) || !s
+}
+async function cloudAccessCode() { try { return String((await stGet(AI_ANTHROPIC_ACCESS_KEY)) || AI_ANTHROPIC_ACCESS || '').replace(/\s+/g, '') } catch (e) { return '' } }
+// the sync state is kept beside the overflow store (IndexedDB) where there is one — it holds a hash per word, and localStorage is nearly full on most devices
+async function cloudLoadState() {
+  if (CLOUD.state) return CLOUD.state
+  let raw = null
+  try { const b = stOvfBackend(); if (b) raw = await b.get(CLOUD_STATE_KEY) } catch (e) {}
+  if (raw == null) { try { raw = localStorage.getItem(CLOUD_STATE_KEY) } catch (e) {} }
+  let s = null; try { s = raw ? JSON.parse(raw) : null } catch (e) {}
+  const server = cloudServerUrl()
+  CLOUD.state = s && s.server === server && s.keys ? s : { server, keys: {} }
+  if (s && s.lastOk) CLOUD.lastOk = s.lastOk
+  return CLOUD.state
+}
+async function cloudSaveState() {
+  const json = JSON.stringify({ ...CLOUD.state, lastOk: CLOUD.lastOk })
+  try { const b = stOvfBackend(); if (b) { await b.put(CLOUD_STATE_KEY, json); return } } catch (e) {}
+  try { localStorage.setItem(CLOUD_STATE_KEY, json) } catch (e) {}
+}
+// ── the server ─────────────────────────────────────────────────────────────────────────────────────────────────────
+async function cloudFetch(path, opt, code) {
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const t = ctl ? setTimeout(() => ctl.abort(), 30000) : null
+  try {
+    const o = opt || {}
+    return await fetch(cloudServerUrl() + path, { ...o, signal: ctl ? ctl.signal : undefined, cache: 'no-store', headers: { ...(o.headers || {}), 'x-lt-access': code } })
+  } finally { if (t) clearTimeout(t) }
+}
+async function cloudError(r) {
+  let j = null; try { j = await r.json() } catch (e) {}
+  if (r.status === 401) return 'The site access code was refused by the server. Check it in Settings → AI Generation Model.'
+  if (r.status === 503) return 'The server is not set up yet: LT_ACCESS_CODE is missing in the Netlify environment variables.'
+  if (r.status === 413) return 'One of your lists is too large to upload (over 5.5 MB).'
+  return 'Server answered ' + r.status + (j && j.error ? ' (' + j.error + ')' : '')
+}
+// ── one key ────────────────────────────────────────────────────────────────────────────────────────────────────────
+// returns 'same' | 'pulled' | 'pushed' | 'both'
+async function cloudSyncKey(key, remoteEtag, code, st) {
+  const spec = cloudSpec(key)
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const known = st.keys[key] || null
+    let remote = null, etag = remoteEtag || null
+    if (etag && known && known.etag === etag) remote = undefined        // the server has not changed since we agreed: no need to read it
+    else if (etag) {
+      const r = await cloudFetch('?key=' + encodeURIComponent(key), { method: 'GET' }, code)
+      if (r.status === 404) { etag = null; remote = null }
+      else if (!r.ok) throw new Error(await cloudError(r))
+      else { etag = r.headers.get('ETag') || etag; try { remote = JSON.parse(await r.text()) } catch (e) { remote = null } }
+    }
+    // read, merge and write this device's copy under the same lock the screens use, so a save in this tab or another cannot slip in between
+    const res = await stWithLock('tt-store:' + key, async () => {
+      const local = await stGet(key)
+      const base = known && etag ? known.items : {}     // the server holding nothing is never read as "everything was deleted there"
+      let value, hashes
+      if (remote === undefined) {                                              // only this device may have changed
+        value = local; hashes = cloudHashes(cloudUnits(spec, local))
+        if (stJson(hashes) === stJson(base)) return { value, hashes, pull: false, push: false }
+        return { value, hashes, pull: false, push: true }
+      }
+      if (local == null && remote == null) return { value: null, hashes: {}, pull: false, push: false }
+      const m = cloudMerge(spec, base, local, remote)
+      value = m.value; hashes = m.hashes
+      const vj = stJson(value), pull = vj !== stJson(local) && value != null, push = vj !== stJson(remote) && value != null
+      if (pull) { await stSet(key, value); cloudNotify(key, value) }
+      return { value, hashes, pull, push }
+    })
+    if (!res.push) { st.keys[key] = { etag: etag || (known && known.etag) || null, items: res.hashes }; return res.pull ? 'pulled' : 'same' }
+    const body = JSON.stringify(res.value)
+    const pr = await cloudFetch('?key=' + encodeURIComponent(key), { method: 'PUT', headers: { 'Content-Type': 'application/json', ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body }, code)
+    if (pr.status === 412) { remoteEtag = '?'; continue }                    // another device wrote in between: read it and merge again
+    if (!pr.ok) throw new Error(await cloudError(pr))
+    let j = null; try { j = await pr.json() } catch (e) {}
+    st.keys[key] = { etag: (j && j.etag) || null, items: res.hashes }
+    return res.pull ? 'both' : 'pushed'
+  }
+  throw new Error('Another device kept saving "' + key + '" at the same moment; will try again shortly.')
+}
+// open screens take the new value the way they take another tab's save
+function cloudNotify(key, value) {
+  try { const fns = ST_SYNC.listeners.get(key); if (fns) fns.forEach(f => { try { f(value) } catch (e) {} }) } catch (e) {}
+}
+// ── a sync round ───────────────────────────────────────────────────────────────────────────────────────────────────
+async function cloudSyncNow(why) {
+  if (CLOUD.running) { CLOUD.again = true; return CLOUD.running }
+  CLOUD.running = (async () => {
+    try {
+      if (!cloudEnabled() || TT_BENCH_MODE) return { skipped: 'off' }
+      await cloudGuessServer()
+      if (!cloudServerUrl()) { CLOUD.lastError = 'No server address yet: add it in Settings → Online copy.'; return { skipped: 'no-server' } }
+      const code = await cloudAccessCode()
+      if (!code) { CLOUD.lastError = 'Add the site access code (Settings → AI Generation Model) to turn on the online copy.'; return { skipped: 'no-code' } }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) { CLOUD.lastError = 'Offline: will sync when you are back online.'; return { skipped: 'offline' } }
+      return await stWithLock('tt-cloud-sync', async () => {          // one round at a time across this device's tabs
+        CLOUD.state = null
+        const st = await cloudLoadState()
+        const lr = await cloudFetch('', { method: 'GET' }, code)
+        if (!lr.ok) throw new Error(await cloudError(lr))
+        const list = await lr.json(), etags = new Map((list.items || []).map(x => [x.key, x.etag]))
+        const counts = { pulled: 0, pushed: 0 }
+        for (const key of CLOUD_FIXED_KEYS) {
+          const r = await cloudSyncKey(key, etags.get(key) || null, code, st)
+          if (r === 'pulled' || r === 'both') counts.pulled++
+          if (r === 'pushed' || r === 'both') counts.pushed++
+        }
+        CLOUD.lastOk = Date.now(); CLOUD.lastError = ''
+        CLOUD.lastNote = counts.pulled || counts.pushed ? 'Last round: ' + counts.pushed + ' sent, ' + counts.pulled + ' received.' : 'Everything is up to date.'
+        await cloudSaveState()
+        return counts
+      })
+    } catch (e) {
+      CLOUD.lastError = String(e && e.name === 'AbortError' ? 'The server did not answer in time.' : (e && e.message) || e)
+      try { console.warn('[cloud] ' + CLOUD.lastError) } catch (x) {}
+      return { error: CLOUD.lastError }
+    } finally {
+      const again = CLOUD.again; CLOUD.again = false; CLOUD.running = null; cloudEmit()
+      if (again) cloudSyncSoon(500)
+    }
+  })()
+  cloudEmit()
+  return CLOUD.running
+}
+function cloudSyncSoon(ms) { clearTimeout(CLOUD.timer); CLOUD.timer = setTimeout(() => { cloudSyncNow('soon') }, ms == null ? 4000 : ms) }
+// called by stSet: a save of a data key is sent a few seconds later (several saves in a row make one round)
+function cloudNoteWrite(key) { if (CLOUD.started && cloudIsDataKey(key) && !TT_BENCH_MODE) cloudSyncSoon() }
+function cloudEmit() { CLOUD.subs.forEach(f => { try { f() } catch (e) {} }) }
+function cloudStatus() { return { enabled: cloudEnabled(), server: cloudServerUrl(), running: !!CLOUD.running, lastOk: CLOUD.lastOk, lastError: CLOUD.lastError, lastNote: CLOUD.lastNote } }
+// at start: one round before the first screen (at most 2.5 s, so a slow network never holds the app), then the triggers
+async function cloudStart() {
+  if (CLOUD.started || typeof window === 'undefined') return
+  CLOUD.started = true
+  try {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cloudSyncSoon(300); else if (CLOUD.timer) cloudSyncNow('hidden') })
+    window.addEventListener('online', () => cloudSyncSoon(500))
+    CLOUD.tick = setInterval(() => { if (document.visibilityState === 'visible') cloudSyncNow('tick') }, 2 * 60 * 1000)
+  } catch (e) {}
+  try { await cloudLoadState() } catch (e) {}
+  await Promise.race([cloudSyncNow('start'), new Promise(r => setTimeout(r, 2500))])
+}
+function useCloudStatus() {
+  const [s, setS] = useState(cloudStatus())
+  useEffect(() => { const f = () => setS(cloudStatus()); CLOUD.subs.add(f); f(); return () => { CLOUD.subs.delete(f) } }, [])
+  return s
+}
+function CloudSyncCard() {
+  const s = useCloudStatus()
+  const [url, setUrl] = useState(() => { try { return localStorage.getItem(CLOUD_URL_KEY) || '' } catch (e) { return '' } })
+  const [msg, setMsg] = useState('')
+  const box = { width: '100%', padding: '10px 12px', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 10, color: 'var(--text)', fontSize: 13, fontFamily: 'DM Mono, monospace', outline: 'none' }
+  const btn = { flex: 1, padding: '10px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface2)', color: 'var(--text)', cursor: 'pointer', fontSize: 13, fontFamily: 'Sarabun,sans-serif' }
+  const when = s.lastOk ? new Date(s.lastOk).toLocaleString() : 'never'
+  return (
+    <Card style={{ padding: 16, marginBottom: 12 }}>
+      <p style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>☁️ Online copy of your data</p>
+      <p style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 10 }}>Your words, progress, tracks and Listening history (all four languages) are kept on your server and merged on every device that uses the same site access code. API keys are never uploaded.</p>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 10, cursor: 'pointer' }}>
+        <input type="checkbox" checked={s.enabled} onChange={e => cloudSetEnabled(e.target.checked)} /> Keep this device in sync
+      </label>
+      <p style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>Server address (leave empty when the app is opened from the server itself)</p>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+        <input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://your-site.netlify.app" style={box} />
+        <button onClick={() => setMsg(cloudSetServer(url) ? '✓ Saved.' : '❌ The address must start with https://')} style={{ ...btn, flex: '0 0 auto', padding: '10px 14px' }}>Save</button>
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button onClick={() => cloudSyncNow('button')} disabled={s.running || !s.enabled} style={btn}>{s.running ? 'Syncing…' : 'Sync now'}</button>
+      </div>
+      <p style={{ fontSize: 12, marginTop: 10, color: s.lastError ? '#ef4444' : '#10b981' }}>{s.lastError ? '❌ ' + s.lastError : (s.lastOk ? '✓ Last synced ' + when + '. ' + (s.lastNote || '') : 'Not synced yet.')}</p>
+      {msg && <p style={{ fontSize: 12, marginTop: 4, color: msg.startsWith('❌') ? '#ef4444' : '#10b981' }}>{msg}</p>}
+    </Card>
+  )
 }
 
 // ── Vocab Helpers ─────────────────────────────────────────────────────────────
@@ -50516,6 +50798,7 @@ function Settings({ onBack, geminiKey, onSaveGeminiKey, geminiSpend, onResetGemi
         </button>
       </Card>
       <GenerationModelCard />
+      <CloudSyncCard />
       <KeepRunningCard />
     </div>
   )
@@ -67104,7 +67387,12 @@ try {
     // typing #tt-benchmark after the address of an open app is a same-page hash change: reload so the sandbox is
     // installed before any app code runs (never switch an already-running app into benchmark mode)
     try { window.addEventListener('hashchange', () => { if (/^#tt-benchmark(?:$|[&?])/.test(String(location.hash || ''))) location.reload() }) } catch (e) {}
-    ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(AppRoot))
+    // the online copy is brought in first (at most 2.5 s; offline or slow, the app opens anyway and the round finishes in the background)
+    const ttMount = () => ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(AppRoot))
+    let ttMounted = false
+    const ttMountOnce = () => { if (!ttMounted) { ttMounted = true; ttMount() } }
+    try { cloudStart().then(ttMountOnce, ttMountOnce) } catch (e) { ttMountOnce() }
+    setTimeout(ttMountOnce, 3000)
   }
 } catch(e) {
   document.body.style.cssText = "margin:0;background:#0b1120;min-height:100vh;padding:20px;box-sizing:border-box"

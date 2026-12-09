@@ -60,6 +60,13 @@ T('B33', 'a line whose time cannot be repaired is refused: TIME_NO_PERIOD (two t
 T('B34', 'a repairable line is not refused (the finaliser fixes it)', !lp('ผมโทรไปเก้าโมงครับ', "I'll call at nine.", 'Tell her you will call at nine.').includes('TIME_NO_PERIOD'))
 T('B35', 'a question about the time is not refused', lp('ร้านเปิดกี่โมงครับ', 'What time does the shop open?', 'Ask what time the shop opens.').length === 0)
 T('B36', 'the wrong period is refused: บ่ายสามโมง written as 3 a.m.', lp('ผมไปบ่ายสามโมงครับ', 'I go at 3 a.m.', 'Say you go at 3 p.m.').includes('TIME_PERIOD_WRONG'))
+// the hour as the subject of the sentence, and a time with minutes
+const rp = (th, en) => c.ev('thaiTimePeriodRepairText')(th, en)
+T('B37', 'the hour as the sentence subject is repaired: "It\'s eleven already." (ห้าทุ่ม) → 11 p.m.', rp('ห้าทุ่มแล้ว คุณจะกลับยังไงคะ', "It's eleven already. How are you getting home?") === "It's 11 p.m. already. How are you getting home?", rp('ห้าทุ่มแล้ว คุณจะกลับยังไงคะ', "It's eleven already. How are you getting home?"))
+T('B38', '"As early as five?" (ตีห้า) → 5 a.m.; "Four o\'clock." (บ่ายสี่โมง) → 4 p.m.', rp('ตีห้าเลยเหรอครับ', 'As early as five?') === 'As early as 5 a.m.?' && rp('บ่ายสี่โมง ยังทันครับ', "Four o'clock. You're still in time.") === "4 p.m. You're still in time.")
+T('B41', 'the hour as a describing word: "the ten o\'clock van" (สิบโมงเช้า) → the 10 a.m. van', rp('ดีค่ะ นั่งรถตู้รอบสิบโมงเช้าได้ไหมคะ', "Good idea. Can we take the ten o'clock van?") === 'Good idea. Can we take the 10 a.m. van?', rp('ดีค่ะ นั่งรถตู้รอบสิบโมงเช้าได้ไหมคะ', "Good idea. Can we take the ten o'clock van?"))
+T('B39', 'a time with minutes ("eight fifty") is not refused (out of the rule\'s reach)', !lp('ทันครับ ถึงแปดโมงห้าสิบครับ', 'Yes. I got there at eight fifty.', '').includes('TIME_NO_PERIOD'))
+T('B40', 'a number that is not the hour is left alone: "Ten people came." with a Thai เก้าโมง', rp('เก้าโมงมีสิบคนมาครับ', 'Ten people came.') === 'Ten people came.')
 // ═ C ═
 const bad = [
   ['ฉันสวดมนต์ไม่เป็นค่ะ', 'Tell him you don\'t know how to chant.', 'Tell him to tell him Somchai don\'t know how to chant.', 'CUE_TELL_TELL'],

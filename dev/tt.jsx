@@ -52507,16 +52507,33 @@ function thaiClockAmbiguous(thai) {
 const THAI_PERIOD_MARK_RE = /\b(?:a\.?m\.?|p\.?m\.?)(?=\W|$)|\b(?:morning|afternoon|evening|noon|midnight|tonight)\b|\bat night\b|\bin the night\b|\b(?:last|tomorrow|yesterday) night\b/i
 const _EN_HOURS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
 const THAI_EN_BARE_HOUR_RE = new RegExp("\\b(at|before|until|till|by|around|after|from|to|for|past|since|about)\\s+(" + _EN_HOURS.slice(1).join('|') + "|\\d{1,2})(?:\\s+o'clock)?\\b(?!\\s*(?::\\d|a\\.?m|p\\.?m|thirty|fifteen|forty|fifty|twenty|minutes?|hours?|years?|days?|o'clock))", 'i')
+const THAI_EN_HOUR_MINUTES_RE = new RegExp("\\b(?:" + _EN_HOURS.slice(1).join('|') + ")\\s+(?:oh\\s+\\w+|ten|fifteen|twenty|thirty|forty|fifty)\\b|\\b\\d{1,2}:\\d{2}", 'i')   // a time with minutes (\"eight fifty\") is out of this rule's reach
+const THAI_EN_OCLOCK_MOD_RE = new RegExp("\\b(the\\s+)(" + _EN_HOURS.slice(1).join('|') + "|\\d{1,2})\\s+o'clock(?=\\s+[a-z])", 'i')
+const THAI_EN_BARE_HOUR_RE2 = new RegExp("((?:^|[.!?]\\s+)(?:(?:it(?:'s| is| was)(?: only| already| just| about)?|only|already|as (?:early|late) as)\\s+)?)(" + _EN_HOURS.slice(1).join('|') + "|\\d{1,2})(?:\\s+o'clock)?(?=\\s*[.,!?]|\\s+already\\b|\\s*$)(?!\\s*(?::\\d|a\\.?m|p\\.?m))", 'i')
 // English (or a cue) for a line with ONE clock time: the bare "at five" becomes "at 5 p.m." from the Thai. Anything else is left as it is.
 function thaiTimePeriodRepairText(thai, text) {
   if (!THAI_FIXES.on || typeof text !== 'string' || !text) return text
   const ts = thaiClockTimes(thai)
   if (ts.length !== 1 || THAI_PERIOD_MARK_RE.test(text)) return text
   const t = ts[0], m = text.match(THAI_EN_BARE_HOUR_RE)
-  if (!m) return text
-  const hv = /^\d+$/.test(m[2]) ? Number(m[2]) : _EN_HOURS.indexOf(m[2].toLowerCase())
-  if (hv !== t.hour % 12 && hv !== t.hour) return text
-  return text.replace(THAI_EN_BARE_HOUR_RE, (all, prep, num, off) => prep + ' ' + (text.charAt(off + all.length) === '.' ? t.label.replace(/\.$/, '') : t.label))
+  const hourOf = x => /^\d+$/.test(x) ? Number(x) : _EN_HOURS.indexOf(x.toLowerCase())
+  const lab = (nxt) => nxt === '.' ? t.label.replace(/\.$/, '') : t.label
+  if (m) {
+    const hv = hourOf(m[2])
+    if (hv !== t.hour % 12 && hv !== t.hour) return text
+    return text.replace(THAI_EN_BARE_HOUR_RE, (all, prep, num, off) => prep + ' ' + lab(text.charAt(off + all.length)))
+  }
+  // the hour as the subject of the sentence: "It's eleven already.", "It's five o'clock.", "As early as five?", "Ten. Let's go …"
+  const m2 = text.match(THAI_EN_BARE_HOUR_RE2)
+  if (!m2) {
+    // "the ten o'clock van" — the hour used as a describing word
+    const m3 = text.match(THAI_EN_OCLOCK_MOD_RE)
+    if (!m3 || (hourOf(m3[2]) !== t.hour % 12 && hourOf(m3[2]) !== t.hour)) return text
+    return text.replace(THAI_EN_OCLOCK_MOD_RE, (all, the) => the + t.label)
+  }
+  const hv2 = hourOf(m2[2])
+  if (hv2 !== t.hour % 12 && hv2 !== t.hour) return text
+  return text.replace(THAI_EN_BARE_HOUR_RE2, (all, lead, num, off) => lead + lab(text.charAt(off + all.length)))
 }
 function thaiTimeRepairPair(p) {
   if (!THAI_FIXES.on || !p || !/[฀-๿]/.test(String(p.thai || ''))) return p
@@ -52562,9 +52579,9 @@ function thaiTrackFixesProblems(p) {
   const out = []
   if (!THAI_FIXES.on || !p) return out
   const th = String(p.thai || ''), en = String(p.english || ''), pr = String(p.prompt || '')
-  if (en) {
+  if (en && !/[฀-๿]/.test(en)) {      // an English that still holds Thai script is a placeholder, not a translation: nothing to check
     const ts = thaiClockTimes(th), repaired = thaiTimePeriodRepairText(th, en)
-    if ((ts.length || thaiClockAmbiguous(th)) && !THAI_PERIOD_MARK_RE.test(repaired))
+    if ((ts.length || thaiClockAmbiguous(th)) && !THAI_PERIOD_MARK_RE.test(repaired) && !THAI_EN_HOUR_MINUTES_RE.test(en))
       out.push({ id: 'TIME_NO_PERIOD', code: 'CUE_MISMATCH', why: 'the Thai gives a clock time (' + (ts[0] ? ts[0].text + ' = ' + ts[0].label : 'a bare hour with no period — say บ่ายสามโมง / หกโมงเย็น') + ') but the English has no a.m. / p.m. ("at five")' })
     if (ts.length === 1) {
       const pm = /\bp\.?m\b/i.test(en) || /\b(afternoon|evening)\b/i.test(en), am = /\ba\.?m\b/i.test(en) || /\bmorning\b/i.test(en)

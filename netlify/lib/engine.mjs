@@ -21,7 +21,7 @@ function memStore() {
 const inert = () => new Proxy(function () {}, { get: (t, p) => (p === Symbol.toPrimitive ? () => "" : inert()), apply: () => inert(), construct: () => inert(), set: () => true });
 
 // names the jobs call; appended to the script so they are reachable from outside the context
-const EXPORTS = ["thaiServerTrack", "jaServerTrack", "zhServerTrack", "thaiDailyFromTargets", "GEMINI_DEFAULT_MODEL", "aiBeginRun", "aiUsageSummary", "APP_VERSION", "stTrackId", "stTrackOrder",
+const EXPORTS = ["thaiServerTrack", "jaServerTrack", "zhServerTrack", "thaiDailyFromTargets", "GEMINI_DEFAULT_MODEL", "aiBeginRun", "aiUsageSummary", "APP_VERSION", "stTrackId", "stTrackOrder", "aiSetGenerationPreference", "aiSetAnthropicAccess",
 ];
 
 export function loadEngine(log) {

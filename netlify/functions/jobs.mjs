@@ -31,13 +31,20 @@ async function handle(req) {
   if (!b.apiKey || !b.payload || !Array.isArray(b.payload.targets) || !b.payload.targets.length) return json(400, { error: "bad_job" });
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   await store.setJSON("payload-" + id, b.payload);
-  const job = await writeJob({ id, lang: b.lang, mode: b.mode || "daily", label: String(b.label || "").slice(0, 80), status: "queued", createdAt: new Date().toISOString(), log: [] });
+  const job = await writeJob({ id, lang: b.lang, mode: b.mode || "daily", label: String(b.label || "").slice(0, 80), status: "queued", createdAt: new Date().toISOString(), log: [], genPref: cleanGenPref(b.genPref) });
   // the background function answers 202 at once and keeps running (up to 15 minutes)
   const base = process.env.URL || new URL(req.url).origin;
   const r = await fetch(base + "/.netlify/functions/generate-background", { method: "POST", headers: { "Content-Type": "application/json", "x-lt-access": req.headers.get("x-lt-access") },
     body: JSON.stringify({ id, apiKey: b.apiKey }) }).catch((e) => ({ ok: false, status: 0, e }));
   if (!r.ok && r.status !== 202) { job.status = "failed"; job.error = "the server could not start the job (" + r.status + ")"; await writeJob(job); return json(502, { error: "start_failed", id }); }
   return json(200, { id });
+}
+
+// the model the learner picked in Settings (a preference, never a credential): Gemini unless Claude Haiku is chosen
+function cleanGenPref(g) {
+  if (!g || g.model !== "claude-haiku-5-5") return null;
+  const usd = Number(g.limitUsd), req = Math.floor(Number(g.limitRequests));
+  return { model: "claude-haiku-5-5", limitUsd: Number.isFinite(usd) && usd > 0 && usd <= 5 ? usd : 0.4, limitRequests: Number.isFinite(req) && req >= 10 && req <= 2000 ? req : 400 };
 }
 
 export const config = { path: "/api/jobs" };

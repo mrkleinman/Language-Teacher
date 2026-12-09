@@ -1,0 +1,48 @@
+// A track written on the server: the app's own generator (the same code the phone runs) on the targets and scene the phone picked.
+// Started by /api/jobs; runs up to 15 minutes; the finished track is added to the learner's online track list, and every device picks it up at its next sync.
+import { denied } from "../lib/common.mjs";
+import { readJob, writeJob, addTrack, dataStore, jobsStore, LANG_KEYS } from "../lib/jobs.mjs";
+import { loadEngine } from "../lib/engine.mjs";
+
+export default async (req) => {
+  if (denied(req)) return new Response(null, { status: 401 });
+  let b; try { b = await req.json(); } catch (e) { return new Response(null, { status: 400 }); }
+  const job = await readJob(b.id);
+  if (!job || job.status !== "queued") return new Response(null, { status: 409 });
+  const lines = [];
+  let lastWrite = 0;
+  const flush = async (force) => { if (!force && Date.now() - lastWrite < 8000) return; lastWrite = Date.now(); job.log = lines.slice(-40); try { await writeJob(job); } catch (e) {} };
+  const L = (m) => { lines.push(String(m).slice(0, 400)); flush(false); };
+  job.status = "running"; job.startedAt = new Date().toISOString(); await writeJob(job);
+  let eng = null;
+  try {
+    const payload = await jobsStore().get("payload-" + job.id, { type: "json" });
+    if (!payload) throw new Error("the job's word list is missing");
+    const vocab = await dataStore().get(LANG_KEYS[job.lang].vocab, { type: "json" });
+    if (!Array.isArray(vocab) || !vocab.length) throw new Error("your word list is not online yet: open the app once with the online copy turned on");
+    eng = loadEngine(L);
+    const api = eng.api, model = api.GEMINI_DEFAULT_MODEL;
+    L("▶ " + (job.label || job.lang + " " + job.mode) + " · engine " + api.APP_VERSION);
+    let out;
+    if (job.lang === "th") {
+      const runId = api.aiBeginRun("daily-track");
+      out = await api.thaiServerTrack({ ...payload, mode: job.mode, vocab, apiKey: b.apiKey, model, L });
+      try { const u = api.aiUsageSummary(runId); job.costUsd = u && u.costUsd; job.requests = u && u.total; } catch (e) {}
+    } else throw new Error("this language cannot be written on the server yet");
+    const track = out && out.track;
+    if (!track) throw new Error("no track was made" + (out && out.stop ? " (" + out.stop + ")" : ""));
+    track.madeOnServer = true;
+    await addTrack(job.lang, JSON.parse(JSON.stringify(track, (k, v) => (k === "_trackTargets" ? undefined : v))));
+    job.status = "done"; job.trackId = String(track.id != null ? track.id : track.createdAt);
+    L("✅ Track saved to your online copy");
+  } catch (e) {
+    job.status = "failed"; job.error = String((e && e.message) || e).slice(0, 500);
+    L("⛔ " + job.error);
+  } finally {
+    try { eng && eng.stop(); } catch (e) {}
+    try { await jobsStore().delete("payload-" + job.id); } catch (e) {}
+    job.finishedAt = new Date().toISOString();
+    await flush(true);
+  }
+  return new Response(null, { status: 200 });
+};

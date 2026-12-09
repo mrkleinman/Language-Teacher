@@ -1,3 +1,12 @@
+[build]
+  publish = "."
+  # the app's code, transpiled once for the server jobs (netlify/engine/app.js)
+  command = "node tools/build-engine.mjs"
+
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["netlify/engine/app.js"]
+
 [[edge_functions]]
   path = "/api/deepseek"
   function = "deepseek"

@@ -17225,6 +17225,133 @@ function CloudSyncCard() {
   )
 }
 
+// ══ TRACKS WRITTEN ON THE SERVER (Dec 2026) ═════════════════════════════════════════════════════════════════════════════
+// Owner: "because I am not using the mobile browser and am in another app I can't generate the track — I want to generate multiple tracks in multiple languages at
+// the same time". The screen still picks and freezes the targets and the learner approves the scene, exactly as before; "☁️ Write it on the server" then hands
+// that list to the owner's Netlify server (/api/jobs), which runs THIS file's generator (the same code, transpiled at deploy) in a background job of up to
+// 15 minutes and adds the finished track to the online copy. Every device takes it at its next sync. Several jobs can run at once.
+// The Gemini key travels with the job request (HTTPS, to the owner's own server) and is never stored there.
+
+// server side: the Thai Daily / Revision track from the screen's frozen targets and approved scene, then what the screen does at the save boundary
+// (stampTrackMode and the closed-vocabulary gate; a gate repair re-finalises). o = the job payload + { vocab, apiKey, model, L }
+async function thaiServerTrack(o) {
+  const L = o.L || (() => {})
+  const out = await thaiDailyFromTargets({ targets: o.targets, anchors: o.anchors || [], targetCounts: o.targetCounts || null, framing: o.framing || null,
+    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2 })
+  let track = out && out.track
+  if (!track) return out
+  if (o.targetPlan) track.targetPlan = o.targetPlan
+  track = stampTrackMode(track, o.mode === 'revision' ? 'revision' : 'daily', []) || track
+  try {
+    const _t = thaiTargetsFromTrack(track, o.vocab)
+    const _cv = enforceThaiClosedVocabulary(track.pairs || [], buildThaiTrackVocabContext(o.vocab, _t.list, sceneEntitiesOf(track)),
+      { targetsById: _t.byId, stage: 'save', sceneContract: track.sceneContract, onLog: m => L('[closed-vocab] ' + m) })
+    if (_cv.stats.repairAttempts) track.pairs = finaliseThaiTrackPhonetics(_cv.pairs, buildThaiPhoneticLexicon(o.vocab))
+    track._closedVocab = _cv.stats
+    if (track.finalTrack && !isFinalTrack(track)) {
+      const _re = await finaliseMainTrack(track, TRACK_ADAPTERS.th, { vocab: o.vocab, apiKey: o.apiKey, model: o.model, closedVocab: track._closedVocab, finalAudit: track._finalAudit, onLog: L })
+      Object.assign(track, { ...finalTrackIdentityFields(_re), pairs: _re.pairs, integrity: _re.integrity, finalTrack: _re.finalTrack })
+    }
+  } catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e; L('⚠️ save gate: ' + (e && e.message)) }
+  return { ...out, track }
+}
+
+// ── the app side ─────────────────────────────────────────────────────────────────────────────────────────────────────
+const SJOBS = { list: [], subs: new Set(), timer: null, error: '', seenDone: new Set(), loaded: false }
+const SJOB_LANG_NAMES = { th: 'Thai', ja: 'Japanese', zh: 'Mandarin', yue: 'Cantonese' }
+function sjobsUrl() { const u = cloudServerUrl(); return u ? u.replace(/\/api\/sync$/, '/api/jobs') : '' }
+function sjobsEmit() { SJOBS.subs.forEach(f => { try { f() } catch (e) {} }) }
+// a list the server can take: no circular links (each target points at its list while generating), no functions
+function sjobsClean(x) { return JSON.parse(JSON.stringify(x, (k, v) => (k === '_trackTargets' ? undefined : v))) }
+async function serverJobStart(o) {
+  const url = sjobsUrl(), code = await cloudAccessCode()
+  if (!url || !code) throw new Error('Turn on the online copy first (Settings → Online copy of your data).')
+  if (!o.apiKey) throw new Error('No Gemini key is saved on this device.')
+  await cloudSyncNow('job')                                                // the server reads your words from the online copy: bring it up to date first
+  if (CLOUD.lastError) throw new Error(CLOUD.lastError)
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lt-access': code }, body: JSON.stringify({ lang: o.lang, mode: o.mode, label: o.label, apiKey: o.apiKey, payload: sjobsClean(o.payload) }) })
+  let j = null; try { j = await r.json() } catch (e) {}
+  if (!r.ok) throw new Error((j && (j.message || j.error)) || ('Server answered ' + r.status))
+  SJOBS.list = [{ id: j.id, lang: o.lang, mode: o.mode, label: o.label, status: 'queued', createdAt: new Date().toISOString(), log: [] }].concat(SJOBS.list)
+  sjobsEmit(); sjobsPollSoon(5000)
+  return j.id
+}
+async function serverJobsRefresh() {
+  const url = sjobsUrl(), code = await cloudAccessCode()
+  if (!url || !code || !cloudEnabled()) return
+  try {
+    const r = await fetch(url, { headers: { 'x-lt-access': code }, cache: 'no-store' })
+    if (!r.ok) { SJOBS.error = 'Server answered ' + r.status; return }
+    const j = await r.json()
+    const before = new Map(SJOBS.list.map(x => [x.id, x.status]))
+    SJOBS.list = j.jobs || []; SJOBS.error = ''
+    // a job that has just finished: its track is in the online copy now; bring it in
+    if (SJOBS.list.some(x => x.status === 'done' && before.has(x.id) && before.get(x.id) !== 'done')) cloudSyncNow('job-done')
+    if (!SJOBS.loaded) { SJOBS.loaded = true; SJOBS.list.forEach(x => { if (x.status === 'done' || x.status === 'failed') SJOBS.seenDone.add(x.id) }) }
+  } catch (e) { SJOBS.error = String(e && e.message || e) }
+  finally { sjobsEmit(); sjobsPollSoon() }
+}
+function sjobsPollSoon(ms) {
+  clearTimeout(SJOBS.timer)
+  const running = SJOBS.list.some(x => x.status === 'queued' || x.status === 'running')
+  if (ms == null && !running) return
+  SJOBS.timer = setTimeout(() => { if (typeof document === 'undefined' || document.visibilityState === 'visible') serverJobsRefresh(); else sjobsPollSoon() }, ms == null ? 15000 : ms)
+}
+function useServerJobs() {
+  const [, setN] = useState(0)
+  useEffect(() => { const f = () => setN(n => n + 1); SJOBS.subs.add(f); return () => { SJOBS.subs.delete(f) } }, [])
+  return SJOBS
+}
+// a strip at the top of every screen while a server track is being written, and once when it is ready or has failed
+function ServerJobsBanner() {
+  const s = useServerJobs()
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    serverJobsRefresh()
+    const v = () => { if (document.visibilityState === 'visible') serverJobsRefresh() }
+    document.addEventListener('visibilitychange', v)
+    return () => document.removeEventListener('visibilitychange', v)
+  }, [])
+  const running = s.list.filter(x => x.status === 'queued' || x.status === 'running')
+  const fresh = s.list.filter(x => (x.status === 'done' || x.status === 'failed') && !s.seenDone.has(x.id))
+  if (!running.length && !fresh.length) return null
+  const name = x => (SJOB_LANG_NAMES[x.lang] || x.lang) + ' ' + (x.mode === 'revision' ? 'Revision' : 'Daily')
+  const dismiss = () => { fresh.forEach(x => s.seenDone.add(x.id)); setOpen(false); sjobsEmit() }
+  return (
+    <div style={{ position: 'fixed', left: 8, right: 8, top: 8, zIndex: 9000, background: '#0f172a', border: '1px solid #334155', borderRadius: 12, padding: '8px 12px', color: '#e2e8f0', fontSize: 12, fontFamily: 'Sarabun,sans-serif', boxShadow: '0 4px 18px rgba(0,0,0,.4)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ flex: 1 }} onClick={() => setOpen(!open)}>
+          {running.length ? '☁️ Writing on the server: ' + running.map(name).join(', ') + ' — you can leave the app.' : ''}
+          {running.length && fresh.length ? ' · ' : ''}
+          {fresh.map(x => x.status === 'done' ? '✅ ' + name(x) + ' track is ready.' : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')).join(' ')}
+        </span>
+        {fresh.length > 0 && <button onClick={dismiss} style={{ background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '2px 8px', fontSize: 11 }}>OK</button>}
+      </div>
+      {open && running.map(x => <div key={x.id} style={{ marginTop: 6, fontSize: 10, color: '#94a3b8', whiteSpace: 'pre-wrap', maxHeight: 120, overflow: 'auto' }}>{(x.log || []).slice(-6).join('\n') || 'starting…'}</div>)}
+    </div>
+  )
+}
+// the button on the scene preview: hand the frozen targets and the approved scene to the server
+function ServerGenerateButton({ lang, mode, label, apiKey, buildPayload, onStarted }) {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  if (!cloudEnabled()) return null
+  async function go() {
+    setBusy(true); setMsg('')
+    try { await serverJobStart({ lang, mode, label, apiKey, payload: await buildPayload() }); setMsg('✓ Started on the server. You can leave the app; the track appears in your list when it is ready.'); onStarted && setTimeout(onStarted, 1500) }
+    catch (e) { setMsg('❌ ' + String(e && e.message || e)) }
+    setBusy(false)
+  }
+  return (
+    <div>
+      <button onClick={go} disabled={busy} style={{ width: '100%', padding: '13px', borderRadius: 10, border: '1px solid #38bdf8', background: 'rgba(56,189,248,0.10)', color: '#7dd3fc', fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'Sarabun,sans-serif' }}>
+        {busy ? 'Sending…' : '☁️ Write it on the server (you can leave the app)'}
+      </button>
+      {msg && <p style={{ fontSize: 12, marginTop: 6, color: msg.startsWith('❌') ? '#ef4444' : '#10b981' }}>{msg}</p>}
+    </div>
+  )
+}
+
 // ── Vocab Helpers ─────────────────────────────────────────────────────────────
 // ── Near-duplicate detection for generated Thai sentences ────────────────────
 // Exact-string matching let near-identical pairs through (same sentence differing
@@ -20683,19 +20810,30 @@ async function ttBenchThaiDaily(fx, vocab, apiKey, model, L, runId, useGen2) {  
   const targetCounts = thaiTargetCounts({ requested: _need, selectedTargets: targets, generationTargets: targets, unresolved: [], mode: 'daily',
     shortfall: null, lockedByUnratedTracks: 0, candidateStats: undefined, skippedCandidates: undefined, backfills: f.backfills, blocked: f.blocked, contract: true,
     suitabilityAudit: thaiSuitabilityAuditSummary(vocab) })
+  // v680 framing words named by the fixture (see thaiDailyFromTargets)
+  const _fwB = (fx.framingIds || []).map(id => byId.get(id)).filter(Boolean).reduce((a, w) => { const k = thaiGreetKindOf(w.thai); if (k && !a[k]) a[k] = w; return a }, {})
+  return thaiDailyFromTargets({ targets, anchors, targetCounts, framing: _fwB, scene: null, mode: 'daily', vocab, apiKey, model, L, useGen2 })
+}
+// Dec 2026 — the Daily generation from a FROZEN target list onward (scene → pairs → keywords → track → QC → FINAL_TRACK), shared by the benchmark above and by
+// the server jobs (a track written on the owner's Netlify server while the phone is in another app): the screen picks and freezes the targets and approves the
+// scene; the server runs this. o = { targets, anchors, targetCounts, framing: { open, close } | null, scene | null, mode, vocab, apiKey, model, L, useGen2 }
+async function thaiDailyFromTargets(o) {
+  const { targets, anchors, targetCounts, vocab, apiKey, model, L, useGen2 } = o
   // scene (the screen shows it for approval; the benchmark accepts it)
   const activeTargets = targets, activeAnchors = anchors
-  let sd
-  try { activeTargets.forEach(t => { t._trackTargets = activeTargets }); sd = await establishConvoScene(activeTargets, vocab, apiKey, model) }
-  catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e; sd = { scene: 'Two friends at a market.', characterA: 'Somchai', characterB: 'Nida', opening: 'สวัสดีครับ' } }
+  let sd = o.scene || null
+  if (!sd) {
+    try { activeTargets.forEach(t => { t._trackTargets = activeTargets }); sd = await establishConvoScene(activeTargets, vocab, apiKey, model) }
+    catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e; sd = { scene: 'Two friends at a market.', characterA: 'Somchai', characterB: 'Nida', opening: 'สวัสดีครับ' } }
+  } else activeTargets.forEach(t => { t._trackTargets = activeTargets })
   // "▶ Generate Track from this Scene"
   const phon = {}
   for (const t of targets) { if (t.phonetic) { phon[t.id] = t.phonetic; phon[t.thai] = t.phonetic } }
   const needsPhonetics = activeTargets.filter(t => !t.phonetic)
   const phonP = needsPhonetics.length > 0 ? fetchTargetPhonetics(needsPhonetics, apiKey).then(map => { if (map && Object.keys(map).length) Object.assign(phon, map) }).catch(() => {}) : Promise.resolve()
   try { Object.defineProperty(activeTargets, '_targetCounts', { value: targetCounts, configurable: true }) } catch (e) {}
-  // v724 — framing words (greeting / parting) named by the fixture: the opening / closing, on top of the 30
-  const _fwB = (fx.framingIds || []).map(id => byId.get(id)).filter(Boolean).reduce((a, w) => { const k = thaiGreetKindOf(w.thai); if (k && !a[k]) a[k] = w; return a }, {})
+  // v724 — framing words (greeting / parting): the opening / closing, on top of the 30
+  const _fwB = o.framing || {}
   if (_fwB.open || _fwB.close) try { Object.defineProperty(activeTargets, '_framingWords', { value: _fwB, configurable: true }) } catch (e) {}
   const g2 = useGen2 ? await thGen2MainPairs({ targets: activeTargets, vocab, apiKey, scene: sd, onLog: L }) : null
   if (g2 && !g2.pairs) { L('\u26D4 ' + g2.error); return { track: null, stop: 'GEN2_NOT_READY', gen2: g2.gen2 } }
@@ -20710,7 +20848,7 @@ async function ttBenchThaiDaily(fx, vocab, apiKey, model, L, runId, useGen2) {  
   const sc = (pairs && pairs._sceneContract) || (sd ? buildSceneContract(sd, 'th', { vocab }) : null)
   const track = {
     date: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
-    mode: 'daily', pairs, keywords, rated: false, createdAt: new Date().toISOString(),
+    mode: o.mode || 'daily', pairs, keywords, rated: false, createdAt: new Date().toISOString(),
     _finalAudit: (pairs && pairs._finalAudit) || null, scene: sd || null, sceneContract: sc, scenePlan: (pairs && pairs._scenePlan) || null,
     lessonContext: buildLessonContext((pairs && pairs._sceneContract) || (sd ? buildSceneContract(sd, 'th', { vocab }) : null), 'th'),
     targetCounts, selectedTargetIds: keywords.map(k => k.wordId), framingWords: thaiFramingKeywords(activeTargets._framingWords, _kwOf),
@@ -48313,6 +48451,13 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
               ▶ {mode === 'daily' && thUseGen2 ? 'Generate with the NEW generator (test)' : 'Generate Track from this Scene'}
             </Btn>
             {mode === 'daily' && !resumeDraft && <Gen2Switch settingKey={TH_GEN2_SETTING_KEY} onChange={setThUseGen2} />}
+            {(mode === 'daily' || mode === 'revision') && !resumeDraft && !topic && !(customTargets && customTargets.length && mode !== 'revision') && (
+              <ServerGenerateButton lang="th" mode={mode} label={'Thai ' + (mode === 'revision' ? 'Revision' : 'Daily') + ' · ' + activeTargets.length + ' words'} apiKey={apiKey} onStarted={onBack}
+                buildPayload={async () => ({ targets: activeTargets, anchors: activeAnchors, targetCounts, scene: sceneDataRef.current,
+                  framing: mode === 'daily' ? (_framingPick || null) : null,
+                  useGen2: mode === 'daily' && (await stGet(TH_GEN2_SETTING_KEY).catch(() => null)) === true,
+                  targetPlan: makeTargetPlan(activeTargets.length, _selection.short && (mode === 'daily' || mode === 'revision')) })} />
+            )}
             <Btn onClick={() => { sceneDataRef.current = null; setSceneData(null); setSessionTargets(null); setSessionAnchors(null); setPhase('starting') }}
               variant="secondary" style={{ width:'100%', justifyContent:'center' }}>
               🔄 Try a different scene
@@ -67276,6 +67421,7 @@ function AppRoot() {
   return (
     <React.Fragment>
       <FontStyle />
+      <ServerJobsBanner />
       {lang === 'zh'
         ? <MandarinTeacher lang={lang} onSetLang={onSetLang} />
         : lang === 'yue'

@@ -1,0 +1,43 @@
+// /api/jobs — start a track on the server, and list the recent ones.
+//   POST { lang, mode, label, apiKey, payload: { targets, anchors, targetCounts, framing, scene, useGen2 } } → { id }
+//        The Gemini key is passed straight to the job and never stored.
+//   GET  → { jobs: [ { id, lang, mode, label, status, createdAt, updatedAt, log, error, trackId, costUsd } ] } (newest first, last 3 days)
+import { corsFor, denied, json } from "../lib/common.mjs";
+import { jobsStore, writeJob, LANG_KEYS } from "../lib/jobs.mjs";
+
+export default async (req) => {
+  const cors = corsFor(req);
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  const res = await handle(req);
+  Object.entries(cors).forEach(([k, v]) => res.headers.set(k, v));
+  return res;
+};
+
+async function handle(req) {
+  const no = denied(req); if (no) return no;
+  const store = jobsStore();
+  if (req.method === "GET") {
+    const { blobs } = await store.list({ prefix: "job-" });
+    const since = Date.now() - 3 * 24 * 3600 * 1000;
+    const jobs = (await Promise.all(blobs.map((b) => store.get(b.key, { type: "json" }).catch(() => null)))).filter((j) => j && Date.parse(j.createdAt) > since);
+    jobs.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    return json(200, { jobs: jobs.slice(0, 30) });
+  }
+  if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
+  const text = await req.text();
+  if (text.length > 4 * 1024 * 1024) return json(413, { error: "too_large" });
+  let b; try { b = JSON.parse(text); } catch (e) { return json(400, { error: "not_json" }); }
+  if (!b || !LANG_KEYS[b.lang]) return json(400, { error: "bad_lang" });
+  if (!b.apiKey || !b.payload || !Array.isArray(b.payload.targets) || !b.payload.targets.length) return json(400, { error: "bad_job" });
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  await store.setJSON("payload-" + id, b.payload);
+  const job = await writeJob({ id, lang: b.lang, mode: b.mode || "daily", label: String(b.label || "").slice(0, 80), status: "queued", createdAt: new Date().toISOString(), log: [] });
+  // the background function answers 202 at once and keeps running (up to 15 minutes)
+  const base = process.env.URL || new URL(req.url).origin;
+  const r = await fetch(base + "/.netlify/functions/generate-background", { method: "POST", headers: { "Content-Type": "application/json", "x-lt-access": req.headers.get("x-lt-access") },
+    body: JSON.stringify({ id, apiKey: b.apiKey }) }).catch((e) => ({ ok: false, status: 0, e }));
+  if (!r.ok && r.status !== 202) { job.status = "failed"; job.error = "the server could not start the job (" + r.status + ")"; await writeJob(job); return json(502, { error: "start_failed", id }); }
+  return json(200, { id });
+}
+
+export const config = { path: "/api/jobs" };

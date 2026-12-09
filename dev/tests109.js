@@ -52,7 +52,7 @@ function boot() {
     T('M11', 'the choice is read again when the app starts (next visit)', c2.ev('keepAliveModeApply')() === 'mix' && c2.ev('KA_MEDIA').on === false)
     await c.ev('keepAliveModeSave')('media')
     T('M12', 'switching back to "keep it running" plays the sound again', c.ev('KA_MEDIA').on === true && (c.ev('keepAliveHold')(), c.ev('globalThis.__au').length === 1))
-    T('M13', 'the Settings screen offers both choices (Keep running in the background)', /function KeepRunningCard\(\)/.test(require('fs').readFileSync('tt.jsx', 'utf8')) && /<GenerationModelCard \/>\s*\n\s*<KeepRunningCard \/>/.test(require('fs').readFileSync('tt.jsx', 'utf8')))
+    T('M13', 'the Settings screen offers both choices (Keep running in the background)', /function KeepRunningCard\(\)/.test(require('fs').readFileSync('tt.jsx', 'utf8')) && /<GenerationModelCard \/>\s*\n\s*(?:<CloudSyncCard \/>\s*\n\s*)?<KeepRunningCard \/>/ /* v787: the online-copy card sits between them */.test(require('fs').readFileSync('tt.jsx', 'utf8')))
   }
   console.log('\n' + (n - fails) + '/' + n + ' passed'); process.exit(fails ? 1 : 0)
 })()

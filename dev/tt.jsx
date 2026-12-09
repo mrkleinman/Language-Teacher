@@ -16908,6 +16908,7 @@ function aiHoldTab() {
 //  · never synced: keys, access codes, caches, a generation's recovery saves, device choices (language shown, keep-awake mode), developer/benchmark data.
 const CLOUD_ON_KEY = 'tt-cloud-on'            // this device only: 'off' stops syncing here
 const CLOUD_URL_KEY = 'tt-cloud-url'          // this device only: the server address when the app is not served by the server itself (e.g. GitHub Pages)
+const CLOUD_DEFAULT_SERVER = 'https://lt-language-teacher.netlify.app'   // the owner's Netlify project (data + server functions) when the app is opened from GitHub Pages
 const CLOUD_STATE_KEY = 'tt-cloud-state'      // this device only: per key, the server version and the per-item hashes last agreed on
 const CLOUD = { guess: '', running: null, again: false, timer: null, tick: null, state: null, lastOk: 0, lastError: '', lastNote: '', subs: new Set(), started: false }
 const CLOUD_FIXED_KEYS = ['tt-vocab', 'tt-tracks', 'tt-ja-vocab', 'tt-ja-tracks', 'tt-zh-vocab', 'tt-zh-tracks', 'tt-yue-vocab', 'tt-yue-tracks',
@@ -16991,7 +16992,7 @@ function cloudSetEnabled(on) { try { localStorage.setItem(CLOUD_ON_KEY, on ? 'on
 function cloudServerUrl() {
   let u = ''; try { u = String(localStorage.getItem(CLOUD_URL_KEY) || '').trim() } catch (e) {}
   if (/^https:\/\/[^\s/]+/.test(u)) return u.replace(/\/+$/, '') + '/api/sync'
-  try { if (/\.github\.io$/i.test(location.hostname)) return CLOUD.guess ? CLOUD.guess + '/api/sync' : '' } catch (e) {}   // GitHub Pages has no server functions
+  try { if (/\.github\.io$/i.test(location.hostname)) return (CLOUD.guess || CLOUD_DEFAULT_SERVER) + '/api/sync' } catch (e) {}   // GitHub Pages has no server functions: the owner's Netlify project
   return '/api/sync'
 }
 // no address given: a Netlify site already saved as the Claude server (Settings → AI Generation Model) is the same site, so its address is used
@@ -17150,6 +17151,15 @@ function CloudSyncCard() {
   const s = useCloudStatus()
   const [url, setUrl] = useState(() => { try { return localStorage.getItem(CLOUD_URL_KEY) || '' } catch (e) { return '' } })
   const [msg, setMsg] = useState('')
+  const [code, setCode] = useState('')
+  const [hasCode, setHasCode] = useState(false)
+  useEffect(() => { cloudAccessCode().then(c => setHasCode(!!c)) }, [])
+  // the same site access code the Claude option uses (one code for the owner's server); kept on this device only, never uploaded
+  async function saveCode() {
+    const ok = aiSetAnthropicAccess(code); await stSet(AI_ANTHROPIC_ACCESS_KEY, ok ? String(code).replace(/\s+/g, '') : null); setHasCode(ok); setCode('')
+    setMsg(ok ? '✓ Access code saved on this device. Syncing…' : 'Access code cleared on this device.')
+    if (ok) { CLOUD.state = null; await cloudSyncNow('code'); setMsg(CLOUD.lastError ? '❌ ' + CLOUD.lastError : '✓ Connected. Your data is now kept online.') }
+  }
   const box = { width: '100%', padding: '10px 12px', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 10, color: 'var(--text)', fontSize: 13, fontFamily: 'DM Mono, monospace', outline: 'none' }
   const btn = { flex: 1, padding: '10px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface2)', color: 'var(--text)', cursor: 'pointer', fontSize: 13, fontFamily: 'Sarabun,sans-serif' }
   const when = s.lastOk ? new Date(s.lastOk).toLocaleString() : 'never'
@@ -17160,7 +17170,12 @@ function CloudSyncCard() {
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 10, cursor: 'pointer' }}>
         <input type="checkbox" checked={s.enabled} onChange={e => cloudSetEnabled(e.target.checked)} /> Keep this device in sync
       </label>
-      <p style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>Server address (leave empty when the app is opened from the server itself)</p>
+      <p style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>Site access code {hasCode ? '(saved on this device ✓)' : '(needed once on each device)'}</p>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+        <input value={code} onChange={e => setCode(e.target.value)} placeholder={hasCode ? '•••• saved' : 'xxxx-xxxx-xxxx-xxxx'} autoComplete="off" autoCapitalize="off" spellCheck={false} style={box} />
+        <button onClick={saveCode} disabled={!code.trim() && !hasCode} style={{ ...btn, flex: '0 0 auto', padding: '10px 14px' }}>{code.trim() || !hasCode ? 'Save' : 'Clear'}</button>
+      </div>
+      <p style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>Server address (leave empty to use {CLOUD_DEFAULT_SERVER.replace('https://', '')})</p>
       <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
         <input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://your-site.netlify.app" style={box} />
         <button onClick={() => setMsg(cloudSetServer(url) ? '✓ Saved.' : '❌ The address must start with https://')} style={{ ...btn, flex: '0 0 auto', padding: '10px 14px' }}>Save</button>
@@ -17171,6 +17186,209 @@ function CloudSyncCard() {
       <p style={{ fontSize: 12, marginTop: 10, color: s.lastError ? '#ef4444' : '#10b981' }}>{s.lastError ? '❌ ' + s.lastError : (s.lastOk ? '✓ Last synced ' + when + '. ' + (s.lastNote || '') : 'Not synced yet.')}</p>
       {msg && <p style={{ fontSize: 12, marginTop: 4, color: msg.startsWith('❌') ? '#ef4444' : '#10b981' }}>{msg}</p>}
     </Card>
+  )
+}
+
+// ══ TRACKS WRITTEN ON THE SERVER (Dec 2026) ═════════════════════════════════════════════════════════════════════════════
+// Owner: "because I am not using the mobile browser and am in another app I can't generate the track — I want to generate multiple tracks in multiple languages at
+// the same time". The screen still picks and freezes the targets and the learner approves the scene, exactly as before; "☁️ Write it on the server" then hands
+// that list to the owner's Netlify server (/api/jobs), which runs THIS file's generator (the same code, transpiled at deploy) in a background job of up to
+// 15 minutes and adds the finished track to the online copy. Every device takes it at its next sync. Several jobs can run at once.
+// The Gemini key travels with the job request (HTTPS, to the owner's own server) and is never stored there.
+
+// server side: the Thai Daily / Revision track from the screen's frozen targets and approved scene, then what the screen does at the save boundary
+// (stampTrackMode and the closed-vocabulary gate; a gate repair re-finalises). o = the job payload + { vocab, apiKey, model, L }
+async function thaiServerTrack(o) {
+  const L = o.L || (() => {})
+  const out = await thaiDailyFromTargets({ targets: o.targets, anchors: o.anchors || [], targetCounts: o.targetCounts || null, framing: o.framing || null,
+    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2 })
+  let track = out && out.track
+  if (!track) return out
+  if (o.targetPlan) track.targetPlan = o.targetPlan
+  track = stampTrackMode(track, o.mode === 'revision' ? 'revision' : 'daily', []) || track
+  try {
+    const _t = thaiTargetsFromTrack(track, o.vocab)
+    const _cv = enforceThaiClosedVocabulary(track.pairs || [], buildThaiTrackVocabContext(o.vocab, _t.list, sceneEntitiesOf(track)),
+      { targetsById: _t.byId, stage: 'save', sceneContract: track.sceneContract, onLog: m => L('[closed-vocab] ' + m) })
+    if (_cv.stats.repairAttempts) track.pairs = finaliseThaiTrackPhonetics(_cv.pairs, buildThaiPhoneticLexicon(o.vocab))
+    track._closedVocab = _cv.stats
+    if (track.finalTrack && !isFinalTrack(track)) {
+      const _re = await finaliseMainTrack(track, TRACK_ADAPTERS.th, { vocab: o.vocab, apiKey: o.apiKey, model: o.model, closedVocab: track._closedVocab, finalAudit: track._finalAudit, onLog: L })
+      Object.assign(track, { ...finalTrackIdentityFields(_re), pairs: _re.pairs, integrity: _re.integrity, finalTrack: _re.finalTrack })
+    }
+  } catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e; L('⚠️ save gate: ' + (e && e.message)) }
+  return { ...out, track }
+}
+
+// server side, Japanese and Mandarin: the screen's targets (with their selection roles) and approved scene → the same generation the screen runs → QC / FINAL_TRACK
+// (jazhQcFinaliseAndListen, as buildAndQc) → what the teacher does at the save boundary (framing words for a Daily, stampTrackMode).
+// o = the job payload ({ targets, selection, register, trackMode, scene, useGen2 }) + { vocab, tracks, apiKey, model, L }
+async function jazhServerFinish(lang, track, o, runId) {
+  let final = null
+  try {
+    const o2 = await jazhQcFinaliseAndListen(track, lang, { vocab: o.vocab, apiKey: o.apiKey, model: o.model, register: o.register, runId, cancelled: () => false, onProgress: () => {}, push: m => o.L(m),
+      onQcResult: () => {}, onFinal: t => { final = t }, onListening: () => {} })
+    track = (o2 && o2.track) || final || track
+  } catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e; o.L('❌ Quality check failed: ' + (e.message || '')); track = final || track }
+  const isRev = o.trackMode === 'revision' || o.trackMode === 'srs'
+  const held = unreviewedHoldVocab(o.vocab, o.tracks || [], lang)
+  return stampTrackMode(isRev ? track : jazhAttachFramingWords(track, held, lang), o.trackMode, o.targets) || track
+}
+async function jaServerTrack(o) {
+  o = { ...o, vocab: unreviewedHoldVocab(o.vocab, o.tracks || [], 'ja') }      // the screens generate from the held list (the words of an unreviewed track marked)
+  const L = o.L || (() => {}), runId = aiBeginRun('ja-track'), trackMode = o.trackMode || 'daily'
+  if (o.useGen2) {
+    const out = await jaGen2MainTrack({ targets: o.targets, selection: o.selection, vocab: o.vocab, register: o.register, apiKey: o.apiKey, model: o.model, trackMode, runId, scene: o.scene, onLog: L })
+    if (!out.track) return { track: null, stop: 'GEN2_NOT_READY: ' + (out.error || '') }
+    return { track: await jazhServerFinish('ja', out.track, { ...o, trackMode }, runId), runId }
+  }
+  // jaDailyFromTargets ends with the quality check; the save boundary follows
+  const out = await jaDailyFromTargets({ targets: o.targets, selection: o.selection, register: o.register, trackMode, scene: o.scene, vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, runId })
+  if (!out || !out.track) return { track: null, stop: (out && out.stop) || 'NO_TRACK', runId }
+  const isRev = trackMode === 'revision'
+  const held = unreviewedHoldVocab(o.vocab, o.tracks || [], 'ja')
+  return { track: stampTrackMode(isRev ? out.track : jazhAttachFramingWords(out.track, held, 'ja'), trackMode, o.targets) || out.track, runId }
+}
+async function zhServerTrack(o) {
+  o = { ...o, vocab: unreviewedHoldVocab(o.vocab, o.tracks || [], 'zh') }      // the screens generate from the held list (the words of an unreviewed track marked)
+  const L = o.L || (() => {}), runId = aiBeginRun('zh-track'), trackMode = o.trackMode || 'daily', targets = o.targets
+  if (o.useGen2) {
+    const out = await zhGen2MainTrack({ targets, vocab: o.vocab, apiKey: o.apiKey, model: o.model, scene: o.scene, onLog: L })
+    if (!out.track) return { track: null, stop: 'GEN2_NOT_READY: ' + (out.error || ''), runId }
+    return { track: await jazhServerFinish('zh', out.track, { ...o, trackMode }, runId), runId }
+  }
+  let res
+  try { res = await generateMandarinTrack(targets, o.vocab, o.apiKey, o.model, () => {}, m => L(m), { cancelled: false }, undefined, { scene: o.scene || null }) }
+  catch (e) {
+    const inc = e && e.incomplete
+    if (inc) return { track: null, stop: 'Generation incomplete: ' + inc.produced + '/' + inc.expected + ' recalls', runId }
+    throw e
+  }
+  const isRev = trackMode === 'revision' || trackMode === 'srs'
+  const track = {
+    createdAt: new Date().toISOString(), date: new Date().toISOString().slice(0, 10),
+    language: 'zh', mode: isRev ? 'revision' : 'daily', trackMode: isRev ? 'revision' : 'daily', speechStyle: MANDARIN_REGISTER.id,
+    provider: 'gemini', model: o.model, pairs: res.pairs, scene: o.scene || null, targetPlan: targetPlanFor(targets),
+    allowedContent: res.allowedContent, grammarUsed: res.grammarUsed, scarcity: res.scarcity,
+    recallCount: res.recallCount, framingCount: res.framingCount, rated: false, bookmark: 0,
+    keywords: targets.map(t => ({ chinese: t.chinese, pinyin: t.pinyin, english: t.english,
+      wordId: t.id, rating: null, thai: t.chinese, phonetic: t.pinyin, isNew: t.selectionRole ? t.selectionRole === 'new' : t.status === 'new', selectionRole: t.selectionRole || (t.status === 'new' ? 'new' : 'review') })) }
+  return { track: await jazhServerFinish('zh', track, { ...o, trackMode }, runId), runId }
+}
+
+// ── the app side ─────────────────────────────────────────────────────────────────────────────────────────────────────
+const SJOBS = { list: [], subs: new Set(), timer: null, error: '', seenDone: new Set(), loaded: false }
+const SJOB_LANG_NAMES = { th: 'Thai', ja: 'Japanese', zh: 'Mandarin', yue: 'Cantonese' }
+function sjobsUrl() { const u = cloudServerUrl(); return u ? u.replace(/\/api\/sync$/, '/api/jobs') : '' }
+function sjobsEmit() { SJOBS.subs.forEach(f => { try { f() } catch (e) {} }) }
+// a list the server can take: no circular links (each target points at its list while generating), no functions
+function sjobsClean(x) { return JSON.parse(JSON.stringify(x, (k, v) => (k === '_trackTargets' ? undefined : v))) }
+async function serverJobStart(o) {
+  const url = sjobsUrl(), code = await cloudAccessCode()
+  if (!url || !code) throw new Error('Turn on the online copy first (Settings → Online copy of your data).')
+  if (!o.apiKey) throw new Error('No Gemini key is saved on this device.')
+  await cloudSyncNow('job')                                                // the server reads your words from the online copy: bring it up to date first
+  if (CLOUD.lastError) throw new Error(CLOUD.lastError)
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lt-access': code }, body: JSON.stringify({ lang: o.lang, mode: o.mode, label: o.label, apiKey: o.apiKey, payload: sjobsClean(o.payload) }) })
+  let j = null; try { j = await r.json() } catch (e) {}
+  if (!r.ok) throw new Error((j && (j.message || j.error)) || ('Server answered ' + r.status))
+  SJOBS.list = [{ id: j.id, lang: o.lang, mode: o.mode, label: o.label, status: 'queued', createdAt: new Date().toISOString(), log: [] }].concat(SJOBS.list)
+  sjobsEmit(); sjobsPollSoon(5000)
+  return j.id
+}
+async function serverJobsRefresh() {
+  const url = sjobsUrl(), code = await cloudAccessCode()
+  if (!url || !code || !cloudEnabled()) return
+  try {
+    const r = await fetch(url, { headers: { 'x-lt-access': code }, cache: 'no-store' })
+    if (!r.ok) { SJOBS.error = 'Server answered ' + r.status; return }
+    const j = await r.json()
+    const before = new Map(SJOBS.list.map(x => [x.id, x.status]))
+    SJOBS.list = j.jobs || []; SJOBS.error = ''
+    // a job that has just finished: its track is in the online copy now; bring it in
+    if (SJOBS.list.some(x => x.status === 'done' && before.has(x.id) && before.get(x.id) !== 'done')) cloudSyncNow('job-done')
+    if (!SJOBS.loaded) { SJOBS.loaded = true; SJOBS.list.forEach(x => { if (x.status === 'done' || x.status === 'failed') SJOBS.seenDone.add(x.id) }) }
+  } catch (e) { SJOBS.error = String(e && e.message || e) }
+  finally { sjobsEmit(); sjobsPollSoon() }
+}
+function sjobsPollSoon(ms) {
+  clearTimeout(SJOBS.timer)
+  const running = SJOBS.list.some(x => x.status === 'queued' || x.status === 'running')
+  if (ms == null && !running) return
+  SJOBS.timer = setTimeout(() => { if (typeof document === 'undefined' || document.visibilityState === 'visible') serverJobsRefresh(); else sjobsPollSoon() }, ms == null ? 15000 : ms)
+}
+function useServerJobs() {
+  const [, setN] = useState(0)
+  useEffect(() => { const f = () => setN(n => n + 1); SJOBS.subs.add(f); return () => { SJOBS.subs.delete(f) } }, [])
+  return SJOBS
+}
+// a strip at the top of every screen while a server track is being written, and once when it is ready or has failed
+// how long a track of this kind usually takes: the median of the finished ones in the job list (a first guess of 8 minutes until there are some)
+function sjobTypicalMs(x) {
+  const d = SJOBS.list.filter(j => j.status === 'done' && j.lang === x.lang && j.mode === x.mode && j.startedAt && j.finishedAt).map(j => Date.parse(j.finishedAt) - Date.parse(j.startedAt)).filter(n => n > 20000).sort((p, q) => p - q)
+  return d.length ? d[Math.floor(d.length / 2)] : 8 * 60000
+}
+// 0..95 while it runs: the time spent against the usual time (it only reaches 100 when the server says done)
+function sjobProgress(x, now) {
+  const t0 = Date.parse(x.startedAt || x.createdAt) || now
+  const spent = Math.max(0, now - t0), typical = sjobTypicalMs(x)
+  const pct = x.status === 'queued' ? 2 : Math.min(95, Math.max(4, Math.round((spent / typical) * 90)))
+  const left = Math.max(0, typical - spent)
+  const eta = x.status === 'queued' ? 'starting…' : spent > typical * 1.15 ? 'taking longer than usual' : left < 45000 ? 'almost done' : 'about ' + Math.ceil(left / 60000) + ' min left'
+  return { pct, eta, spentMin: Math.floor(spent / 60000) }
+}
+function ServerJobsBanner() {
+  const s = useServerJobs()
+  const [open, setOpen] = useState(false)
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    serverJobsRefresh()
+    const v = () => { if (document.visibilityState === 'visible') { setNow(Date.now()); serverJobsRefresh() } }
+    document.addEventListener('visibilitychange', v)
+    const t = setInterval(() => setNow(Date.now()), 5000)
+    return () => { document.removeEventListener('visibilitychange', v); clearInterval(t) }
+  }, [])
+  const running = s.list.filter(x => x.status === 'queued' || x.status === 'running')
+  const fresh = s.list.filter(x => (x.status === 'done' || x.status === 'failed') && !s.seenDone.has(x.id))
+  if (!running.length && !fresh.length) return null
+  const name = x => (SJOB_LANG_NAMES[x.lang] || x.lang) + ' ' + (x.mode === 'revision' ? 'Revision' : 'Daily')
+  const dismiss = () => { fresh.forEach(x => s.seenDone.add(x.id)); setOpen(false); sjobsEmit() }
+  const lastLine = x => { const l = (x.log || []).filter(m => m && !/^━━/.test(m)).slice(-1)[0] || (x.log || []).slice(-1)[0] || ''; return String(l).replace(/^[▶━\s]+/, '').slice(0, 90) }
+  return (
+    <div style={{ position: 'fixed', left: 8, right: 8, bottom: 'calc(8px + env(safe-area-inset-bottom, 0px))', zIndex: 9000, background: '#0f172a', border: '1px solid #334155', borderRadius: 12, padding: '8px 12px', color: '#e2e8f0', fontSize: 12, fontFamily: 'Sarabun,sans-serif', boxShadow: '0 4px 18px rgba(0,0,0,.4)' }}>
+      {running.length > 0 && <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }} onClick={() => setOpen(!open)}>☁️ Writing on the server — you can leave the app{open ? ' (tap to hide details)' : ' (tap for details)'}</div>}
+      {running.map(x => { const p = sjobProgress(x, now); return (
+        <div key={x.id} style={{ marginBottom: 6 }} onClick={() => setOpen(!open)}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b>{name(x)}</b><span style={{ color: '#7dd3fc' }}>{p.pct}% · {p.eta}</span></div>
+          <div style={{ height: 6, borderRadius: 3, background: '#1e293b', overflow: 'hidden', marginTop: 3 }}><div style={{ width: p.pct + '%', height: '100%', background: 'linear-gradient(90deg,#38bdf8,#818cf8)', transition: 'width 1s linear' }} /></div>
+          <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{lastLine(x) || 'starting…'}</div>
+          {open && <div style={{ marginTop: 4, fontSize: 10, color: '#94a3b8', whiteSpace: 'pre-wrap', maxHeight: 120, overflow: 'auto' }}>{(x.log || []).slice(-8).join('\n')}</div>}
+        </div>) })}
+      {fresh.length > 0 && <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ flex: 1 }}>{fresh.map(x => x.status === 'done' ? '✅ ' + name(x) + ' track is ready.' : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')).join(' ')}</span>
+        <button onClick={dismiss} style={{ background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '2px 8px', fontSize: 11 }}>OK</button>
+      </div>}
+    </div>
+  )
+}
+// the button on the scene preview: hand the frozen targets and the approved scene to the server
+function ServerGenerateButton({ lang, mode, label, apiKey, buildPayload, onStarted }) {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  if (!cloudEnabled()) return null
+  async function go() {
+    setBusy(true); setMsg('')
+    try { await serverJobStart({ lang, mode, label, apiKey, payload: await buildPayload() }); setMsg('✓ Started on the server. You can leave the app; the track appears in your list when it is ready.'); onStarted && setTimeout(onStarted, 1500) }
+    catch (e) { setMsg('❌ ' + String(e && e.message || e)) }
+    setBusy(false)
+  }
+  return (
+    <div>
+      <button onClick={go} disabled={busy} style={{ width: '100%', padding: '13px', borderRadius: 10, border: '1px solid #38bdf8', background: 'rgba(56,189,248,0.10)', color: '#7dd3fc', fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'Sarabun,sans-serif' }}>
+        {busy ? 'Sending…' : '☁️ Write it on the server (you can leave the app)'}
+      </button>
+      {msg && <p style={{ fontSize: 12, marginTop: 6, color: msg.startsWith('❌') ? '#ef4444' : '#10b981' }}>{msg}</p>}
+    </div>
   )
 }
 
@@ -20632,19 +20850,30 @@ async function ttBenchThaiDaily(fx, vocab, apiKey, model, L, runId, useGen2) {  
   const targetCounts = thaiTargetCounts({ requested: _need, selectedTargets: targets, generationTargets: targets, unresolved: [], mode: 'daily',
     shortfall: null, lockedByUnratedTracks: 0, candidateStats: undefined, skippedCandidates: undefined, backfills: f.backfills, blocked: f.blocked, contract: true,
     suitabilityAudit: thaiSuitabilityAuditSummary(vocab) })
+  // v680 framing words named by the fixture (see thaiDailyFromTargets)
+  const _fwB = (fx.framingIds || []).map(id => byId.get(id)).filter(Boolean).reduce((a, w) => { const k = thaiGreetKindOf(w.thai); if (k && !a[k]) a[k] = w; return a }, {})
+  return thaiDailyFromTargets({ targets, anchors, targetCounts, framing: _fwB, scene: null, mode: 'daily', vocab, apiKey, model, L, useGen2 })
+}
+// Dec 2026 — the Daily generation from a FROZEN target list onward (scene → pairs → keywords → track → QC → FINAL_TRACK), shared by the benchmark above and by
+// the server jobs (a track written on the owner's Netlify server while the phone is in another app): the screen picks and freezes the targets and approves the
+// scene; the server runs this. o = { targets, anchors, targetCounts, framing: { open, close } | null, scene | null, mode, vocab, apiKey, model, L, useGen2 }
+async function thaiDailyFromTargets(o) {
+  const { targets, anchors, targetCounts, vocab, apiKey, model, L, useGen2 } = o
   // scene (the screen shows it for approval; the benchmark accepts it)
   const activeTargets = targets, activeAnchors = anchors
-  let sd
-  try { activeTargets.forEach(t => { t._trackTargets = activeTargets }); sd = await establishConvoScene(activeTargets, vocab, apiKey, model) }
-  catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e; sd = { scene: 'Two friends at a market.', characterA: 'Somchai', characterB: 'Nida', opening: 'สวัสดีครับ' } }
+  let sd = o.scene || null
+  if (!sd) {
+    try { activeTargets.forEach(t => { t._trackTargets = activeTargets }); sd = await establishConvoScene(activeTargets, vocab, apiKey, model) }
+    catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e; sd = { scene: 'Two friends at a market.', characterA: 'Somchai', characterB: 'Nida', opening: 'สวัสดีครับ' } }
+  } else activeTargets.forEach(t => { t._trackTargets = activeTargets })
   // "▶ Generate Track from this Scene"
   const phon = {}
   for (const t of targets) { if (t.phonetic) { phon[t.id] = t.phonetic; phon[t.thai] = t.phonetic } }
   const needsPhonetics = activeTargets.filter(t => !t.phonetic)
   const phonP = needsPhonetics.length > 0 ? fetchTargetPhonetics(needsPhonetics, apiKey).then(map => { if (map && Object.keys(map).length) Object.assign(phon, map) }).catch(() => {}) : Promise.resolve()
   try { Object.defineProperty(activeTargets, '_targetCounts', { value: targetCounts, configurable: true }) } catch (e) {}
-  // v724 — framing words (greeting / parting) named by the fixture: the opening / closing, on top of the 30
-  const _fwB = (fx.framingIds || []).map(id => byId.get(id)).filter(Boolean).reduce((a, w) => { const k = thaiGreetKindOf(w.thai); if (k && !a[k]) a[k] = w; return a }, {})
+  // v724 — framing words (greeting / parting): the opening / closing, on top of the 30
+  const _fwB = o.framing || {}
   if (_fwB.open || _fwB.close) try { Object.defineProperty(activeTargets, '_framingWords', { value: _fwB, configurable: true }) } catch (e) {}
   const g2 = useGen2 ? await thGen2MainPairs({ targets: activeTargets, vocab, apiKey, scene: sd, onLog: L }) : null
   if (g2 && !g2.pairs) { L('\u26D4 ' + g2.error); return { track: null, stop: 'GEN2_NOT_READY', gen2: g2.gen2 } }
@@ -20659,7 +20888,7 @@ async function ttBenchThaiDaily(fx, vocab, apiKey, model, L, runId, useGen2) {  
   const sc = (pairs && pairs._sceneContract) || (sd ? buildSceneContract(sd, 'th', { vocab }) : null)
   const track = {
     date: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
-    mode: 'daily', pairs, keywords, rated: false, createdAt: new Date().toISOString(),
+    mode: o.mode || 'daily', pairs, keywords, rated: false, createdAt: new Date().toISOString(),
     _finalAudit: (pairs && pairs._finalAudit) || null, scene: sd || null, sceneContract: sc, scenePlan: (pairs && pairs._scenePlan) || null,
     lessonContext: buildLessonContext((pairs && pairs._sceneContract) || (sd ? buildSceneContract(sd, 'th', { vocab }) : null), 'th'),
     targetCounts, selectedTargetIds: keywords.map(k => k.wordId), framingWords: thaiFramingKeywords(activeTargets._framingWords, _kwOf),
@@ -20700,6 +20929,12 @@ async function ttBenchJapaneseDaily(fx, vocab, apiKey, model, L, runId) {
   const register = canonicalJapaneseSpeechStyle(fx.speechStyle || 'natural'), trackMode = 'daily'
   const scene = await generateJapaneseScene(targets, vocab, register, apiKey, model)
   if (!scene) { L('Could not build a scene. Try again. — the screen stops here'); return { track: null, stop: 'SCENE_FAILED' } }
+  return jaDailyFromTargets({ targets, selection, register, trackMode, scene, vocab, apiKey, model, L, runId })
+}
+// Dec 2026 — the Japanese generation from the screen's targets and approved scene onward (generation → auto-recovery → track → QC / FINAL_TRACK), shared by the
+// benchmark above and the server jobs. o = { targets, selection, register, trackMode, scene, vocab, apiKey, model, L, runId }
+async function jaDailyFromTargets(o) {
+  const { targets, selection, register, scene, vocab, apiKey, model, L, runId } = o, trackMode = o.trackMode || 'daily'
   L('✓ Scene ready')
   const _tc = jaGeneratorTrackContext(targets, selection, trackMode, register, runId)
   const _guard = createJaCostGuard((targets || []).length * 3, null, { onLog: m => L(m), runId })
@@ -48264,6 +48499,13 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
               ▶ {mode === 'daily' && thUseGen2 ? 'Generate with the NEW generator (test)' : 'Generate Track from this Scene'}
             </Btn>
             {mode === 'daily' && !resumeDraft && <Gen2Switch settingKey={TH_GEN2_SETTING_KEY} onChange={setThUseGen2} />}
+            {(mode === 'daily' || mode === 'revision') && !resumeDraft && !topic && !(customTargets && customTargets.length && mode !== 'revision') && (
+              <ServerGenerateButton lang="th" mode={mode} label={'Thai ' + (mode === 'revision' ? 'Revision' : 'Daily') + ' · ' + activeTargets.length + ' words'} apiKey={apiKey} onStarted={onBack}
+                buildPayload={async () => ({ targets: activeTargets, anchors: activeAnchors, targetCounts, scene: sceneDataRef.current,
+                  framing: mode === 'daily' ? (_framingPick || null) : null,
+                  useGen2: mode === 'daily' && (await stGet(TH_GEN2_SETTING_KEY).catch(() => null)) === true,
+                  targetPlan: makeTargetPlan(activeTargets.length, _selection.short && (mode === 'daily' || mode === 'revision')) })} />
+            )}
             <Btn onClick={() => { sceneDataRef.current = null; setSceneData(null); setSessionTargets(null); setSessionAnchors(null); setPhase('starting') }}
               variant="secondary" style={{ width:'100%', justifyContent:'center' }}>
               🔄 Try a different scene
@@ -58946,7 +59188,7 @@ function GenCheckpointChoice({ offer, total, langLabel, onRetryMissing, onStartN
     </>
   )
 }
-function MandarinGenerator({ vocab, targets, selection, cred, trackMode, tracks, holdNote, onGenerated, onBack }) {
+function MandarinGenerator({ vocab, targets, selection, cred, trackMode, tracks, holdNote, onGenerated, onBack, onServerStarted }) {
   const [phase, setPhase] = useState('idle')
   const [fullLog, setFullLog] = useState([])
   const [liveLog, setLiveLog] = useState([])
@@ -59239,6 +59481,12 @@ function MandarinGenerator({ vocab, targets, selection, cred, trackMode, tracks,
         </div>
         <GenTargetPreview targets={targets} availableCount={_inv.allContent.length} textOf={w => w.chinese} subOf={w => w.pinyin} basics={_basics} />
         <Btn onClick={() => startGeneration(null)} style={{ width:'100%', justifyContent:'center', fontSize:15, padding:'14px' }}>{'\u25B6'} Generate Track from this Scene</Btn>
+        {(trackMode === 'daily' || trackMode === 'revision' || trackMode === 'srs') && (
+          <ServerGenerateButton lang="zh" mode={trackMode === 'daily' ? 'daily' : 'revision'} label={'Mandarin ' + (trackMode === 'daily' ? 'Daily' : 'Revision') + ' · ' + (targets || []).length + ' words'} apiKey={apiKey}
+            onStarted={() => (onServerStarted ? onServerStarted() : onBack())}
+            buildPayload={async () => ({ targets, selection, trackMode, scene: zhScene,
+              useGen2: trackMode !== 'revision' && trackMode !== 'srs' && (await stGet(ZH_GEN2_SETTING_KEY).catch(() => null)) === true })} />
+        )}
         {isDailyZh && <Gen2Switch settingKey={ZH_GEN2_SETTING_KEY} note={'Test version: each sentence is checked by a second model. A word it cannot teach well is left for a later lesson (it stays due).'} />}
         <Btn onClick={() => { setZhScene(null); buildZhScene() }} variant="secondary" style={{ width:'100%', justifyContent:'center' }}>{'\u{1F504}'} Try a different scene</Btn>
         <Btn onClick={onBack} variant="ghost" style={{ width:'100%', justifyContent:'center' }}>Back</Btn>
@@ -60173,7 +60421,7 @@ function Gen2Switch({ settingKey, onChange, note }) {
     </div>
   )
 }
-function JapaneseGenerator({ vocab, targets, selection, register: registerProp, cred, trackMode, tracks, holdNote, onGenerated, onBack }) {
+function JapaneseGenerator({ vocab, targets, selection, register: registerProp, cred, trackMode, tracks, holdNote, onGenerated, onBack, onServerStarted }) {
   // v667 §4 — the speech style is FROZEN when the generator opens: a later change of the dashboard selector never
   // reaches an in-progress track (the TrackContext, every prompt, recovery and the saved track read this snapshot)
   const [register] = useState(() => canonicalJapaneseSpeechStyle(registerProp))
@@ -60849,6 +61097,11 @@ function JapaneseGenerator({ vocab, targets, selection, register: registerProp, 
           <Btn onClick={runGeneration} style={{ width:'100%', justifyContent:'center', fontSize:15, padding:'14px' }}>
             {'\u25B6'} {useGen2 ? 'Generate with the NEW generator (test)' : 'Generate Track from this Scene'}
           </Btn>
+          {(trackMode === 'daily' || trackMode === 'revision') && (
+            <ServerGenerateButton lang="ja" mode={trackMode} label={'Japanese ' + (trackMode === 'revision' ? 'Revision' : 'Daily') + ' · ' + (targets || []).length + ' words'} apiKey={apiKey}
+              onStarted={() => (onServerStarted ? onServerStarted() : onBack())}
+              buildPayload={async () => ({ targets, selection, register, trackMode, scene, useGen2 })} />
+          )}
           <label style={{ display:'flex', alignItems:'center', gap:8, fontSize:13, color:'var(--text)', cursor:'pointer', padding:'4px 2px' }}>
             <input type="checkbox" checked={useGen2} onChange={e => toggleGen2(e.target.checked)} />
             <span>{'\u{1F9EA}'} Use the new generator (test)</span>
@@ -61220,7 +61473,7 @@ function JapaneseTeacher({ lang, onSetLang }) {
         {view === 'generate' && (
           <ErrorBoundary>
             <JapaneseGenerator vocab={heldVocab} targets={targets} selection={trackMode === 'revision' ? revisionSelection : selection} trackMode={trackMode} tracks={tracks} register={register} cred={cred} holdNote={holdNote}
-              onGenerated={onTrackGenerated} onBack={() => setView('dashboard')} />
+              onGenerated={onTrackGenerated} onServerStarted={() => { if (trackMode !== 'revision') saveSlots(unreviewedHoldSlotIds((targets || []).map(t => t.id), { slots, vocab, tracks, lang: 'ja' })); setView('dashboard') }} onBack={() => setView('dashboard')} />
           </ErrorBoundary>
         )}
         {view === 'quality-review' && pendingReviewTrack && (
@@ -66598,7 +66851,7 @@ function MandarinTeacher({ lang, onSetLang }) {
         {view === 'generate' && (
           <ErrorBoundary>
             <MandarinGenerator vocab={heldVocab} targets={targets} selection={selection} cred={cred} trackMode={trackMode} tracks={tracks} holdNote={holdNote}
-              onGenerated={onTrackGenerated} onBack={() => setView('dashboard')} />
+              onServerStarted={() => { if (trackMode === 'daily') saveSlots(unreviewedHoldSlotIds((targets || []).map(t => t.id), { slots, vocab, tracks, lang: 'zh' })); setView('dashboard') }} onGenerated={onTrackGenerated} onBack={() => setView('dashboard')} />
           </ErrorBoundary>
         )}
         {view === 'quality-review' && pendingReviewTrack && (
@@ -67369,6 +67622,7 @@ function AppRoot() {
   return (
     <React.Fragment>
       <FontStyle />
+      <ServerJobsBanner />
       {lang === 'zh'
         ? <MandarinTeacher lang={lang} onSetLang={onSetLang} />
         : lang === 'yue'

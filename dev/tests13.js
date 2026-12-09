@@ -102,7 +102,9 @@ const msg = [{ role: 'user', content: 'Segment this Thai sentence into individua
   const OTHER = /qwen|openai|gpt-|openrouter|deepseek|mistral|groq|ollama|huggingface|together\.ai|fallbackProvider|secondaryProvider|fallbackModel|secondaryModel|alternateModel|sk-or-|x-api-key|chat\/completions|api\.anthropic\.com|sk-ant/i
   const OPT = /anthropic|claude|haiku/i
   const zone = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); return i >= 0 && j > i ? [i, j] : [0, 0] }
-  const zones = [zone('// ══ OPTIONAL GENERATION MODEL', '// ══ v675 (Step 0) — OPT-IN BENCHMARK CAPTURE'), zone('// Settings → AI Generation Model.', 'function Settings(')]
+  const zones = [zone('// ══ OPTIONAL GENERATION MODEL', '// ══ v675 (Step 0) — OPT-IN BENCHMARK CAPTURE'), zone('// Settings → AI Generation Model.', 'function Settings('),
+    // v787: the online copy of your data (Dec 2026, PR #1) reuses the access code saved for the owner's Netlify server (AI_ANTHROPIC_* key) and mentions that server; it calls only /api/sync, never an Anthropic endpoint
+    zone('// ══ ONLINE COPY OF YOUR DATA', '// ── Vocab Helpers')]
   const OPT_LINES = /row\.provider === 'anthropic'|anthropicCostUsd\(row\.model|ANTHROPIC_PRICE_USD_PER_MTOK\[row\.model\]|sum\.byProvider\.anthropic|bp\.anthropic|b\.provider === 'anthropic'|'🤖 AI USAGE SUMMARY \(Gemini \+ Claude Haiku\)'|const _optModel = !!\(AI_GEN_MODELS\[_aiModel\] && AI_GEN_MODELS\[_aiModel\]\.provider === 'anthropic'\)|const _prov = _optModel \? 'anthropic' : 'gemini'|const work = _optModel \? anthropicRequest\(\{ model: _aiModel|aiSetAnthropicAccess\(await stGet\(AI_ANTHROPIC_ACCESS_KEY\)\)|^\/\/ (optional AI model \(owner, v687\): a run bound to Claude Haiku sends EVERY request to Anthropic|pronunciation, segmentation, gloss\. Never a silent switch: an Anthropic failure is reported)/
   const hits = (text, name, z) => { let off = 0; return text.split('\n').map((l, i) => { const at = off; off += l.length + 1
     const inZone = z && z.some(([a, b]) => at >= a && at < b), t = l.trim()
@@ -114,8 +116,8 @@ const msg = [{ role: 'user', content: 'Segment this Thai sentence into individua
     allHits.length === 0 && zones.every(([a, b]) => b > a) && optCount > 0, allHits.slice(0, 10))
   const fetches = [...src.matchAll(/\bfetch\(\s*([^,\n]{0,90})/g)].map(m => m[1].trim())
   T('I2', 'network calls: ONE Gemini transport (geminiRequest → Gemini REST) plus, from v685, ONE call to the owner\'s Haiku server function (the address saved in Settings, else this site\'s /api/anthropic) for the optional generation model; the only other fetches are Google Cloud TTS (audio, not an LLM)',
-    fetches.filter(f => !/texttospeech\.googleapis\.com/.test(f) && f !== 'anthropicServerUrl()').length === 1 && fetches.filter(f => f === 'anthropicServerUrl()').length === 1 && /const ANTHROPIC_PROXY_PATH = '\/api\/anthropic'/.test(src) &&
-    /GEMINI_API_BASE \+ modelId/.test(fetches.find(f => !/texttospeech/.test(f) && f !== 'anthropicServerUrl()') || '') &&
+    fetches.filter(f => !/texttospeech\.googleapis\.com/.test(f) && f !== 'anthropicServerUrl()' && f !== 'cloudServerUrl() + path').length === 1 && fetches.filter(f => f === 'cloudServerUrl() + path').length === 1 /* v787: plus ONE call to the owner's /api/sync for the online data copy (not an LLM) */ && fetches.filter(f => f === 'anthropicServerUrl()').length === 1 && /const ANTHROPIC_PROXY_PATH = '\/api\/anthropic'/.test(src) &&
+    /GEMINI_API_BASE \+ modelId/.test(fetches.find(f => !/texttospeech/.test(f) && f !== 'anthropicServerUrl()' && f !== 'cloudServerUrl() + path') || '') &&
     /const GEMINI_API_BASE = 'https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/'/.test(src), fetches)
   const loopBody = src.slice(src.indexOf('async function geminiRequest('), src.indexOf('async function geminiGenerate('))
   T('I3', 'no model promotion: the model is fixed once (geminiModelId) before the retry loop and never reassigned; no fallback-model constant exists',

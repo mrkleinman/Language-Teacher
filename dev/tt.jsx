@@ -17278,6 +17278,9 @@ async function zhServerTrack(o) {
 
 // ── the app side ─────────────────────────────────────────────────────────────────────────────────────────────────────
 const SJOBS = { list: [], subs: new Set(), timer: null, error: '', seenDone: new Set(), loaded: false }
+const SJOB_HIDDEN_KEY = 'tt-sjobs-hidden'                                      // finished notices the learner deleted (this device)
+SJOBS.hidden = (() => { try { return new Set(JSON.parse(localStorage.getItem(SJOB_HIDDEN_KEY) || '[]')) } catch (e) { return new Set() } })()
+function sjobsHide(ids) { ids.forEach(id => SJOBS.hidden.add(id)); try { localStorage.setItem(SJOB_HIDDEN_KEY, JSON.stringify(Array.from(SJOBS.hidden).slice(-300))) } catch (e) {}; sjobsEmit() }
 const SJOB_LANG_NAMES = { th: 'Thai', ja: 'Japanese', zh: 'Mandarin', yue: 'Cantonese' }
 function sjobsUrl() { const u = cloudServerUrl(); return u ? u.replace(/\/api\/sync$/, '/api/jobs') : '' }
 function sjobsEmit() { SJOBS.subs.forEach(f => { try { f() } catch (e) {} }) }
@@ -17350,9 +17353,10 @@ function ServerJobsButton() {
     return () => { document.removeEventListener('visibilitychange', v); clearInterval(t) }
   }, [])
   if (!cloudEnabled()) return null
-  const running = s.list.filter(x => x.status === 'queued' || x.status === 'running')
-  const fresh = s.list.filter(x => (x.status === 'done' || x.status === 'failed') && !s.seenDone.has(x.id))
-  const recent = s.list.filter(x => (x.status === 'done' || x.status === 'failed') && s.seenDone.has(x.id)).slice(0, 5)
+  const shown = s.list.filter(x => !s.hidden.has(x.id))
+  const running = shown.filter(x => x.status === 'queued' || x.status === 'running')
+  const fresh = shown.filter(x => (x.status === 'done' || x.status === 'failed') && !s.seenDone.has(x.id))
+  const recent = shown.filter(x => (x.status === 'done' || x.status === 'failed') && s.seenDone.has(x.id)).slice(0, 20)
   const name = x => (SJOB_LANG_NAMES[x.lang] || x.lang) + ' ' + (x.mode === 'revision' ? 'Revision' : 'Daily')
   const dismiss = () => { fresh.forEach(x => s.seenDone.add(x.id)); sjobsEmit() }
   const lastLine = x => { const l = (x.log || []).filter(m => m && !/^━━/.test(m)).slice(-1)[0] || (x.log || []).slice(-1)[0] || ''; return String(l).replace(/^[▶━\s]+/, '').slice(0, 90) }
@@ -17378,8 +17382,9 @@ function ServerJobsButton() {
             <div style={{ height: 6, borderRadius: 3, background: '#1e293b', overflow: 'hidden', marginTop: 4 }}><div style={{ width: p.pct + '%', height: '100%', background: 'linear-gradient(90deg,#38bdf8,#818cf8)', transition: 'width 1s linear' }} /></div>
             <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>{lastLine(x) || 'starting…'}</div>
           </div>) })}
-        {fresh.map(x => <div key={x.id} style={row}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</div>)}
-        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8' }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>)}
+        {fresh.map(x => <div key={x.id} style={{ ...row, display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8', display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{x.status !== 'done' && x.error ? ' — ' + String(x.error).slice(0, 80) : ''}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {(fresh.length + recent.length) > 1 && <button onClick={() => sjobsHide(fresh.concat(recent).map(x => x.id))} style={{ marginTop: 8, width: '100%', background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '6px', fontSize: 12 }}>Delete all finished notices</button>}
         {s.error && <div style={{ color: '#fca5a5', marginTop: 6 }}>{s.error}</div>}
       </div>}
     </div>

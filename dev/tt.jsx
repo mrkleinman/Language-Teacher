@@ -17299,6 +17299,17 @@ async function serverJobStart(o) {
   sjobsEmit(); sjobsPollSoon(5000)
   return j.id
 }
+// a track written on the server cost what the server's ledger says: show it in the header chip (last track) like a track made on the phone
+const SJOB_COSTED_KEY = 'tt-sjobs-costed'
+function sjobsRecordCosts() {
+  let seen; try { seen = new Set(JSON.parse(localStorage.getItem(SJOB_COSTED_KEY) || '[]')) } catch (e) { seen = new Set() }
+  const done = SJOBS.list.filter(x => x.status === 'done' && x.costUsd != null && !seen.has(x.id))
+  if (!done.length) return
+  done.forEach(x => seen.add(x.id))
+  try { localStorage.setItem(SJOB_COSTED_KEY, JSON.stringify(Array.from(seen).slice(-100))) } catch (e) {}
+  const x = done[0]                                                         // the list is newest first
+  recordLastTrackAiUsage({ costUsd: x.costUsd, total: x.requests || 0, inputTokens: 0, outputTokens: 0, byModel: { server: x.requests || 0 }, ranked: [], dedupedRequests: 0 }, x.trackId, x.lang)
+}
 async function serverJobsRefresh() {
   const url = sjobsUrl(), code = await cloudAccessCode()
   if (!url || !code || !cloudEnabled()) return
@@ -17308,6 +17319,7 @@ async function serverJobsRefresh() {
     const j = await r.json()
     const before = new Map(SJOBS.list.map(x => [x.id, x.status]))
     SJOBS.list = j.jobs || []; SJOBS.error = ''
+    try { sjobsRecordCosts() } catch (e) {}
     // a job that has just finished: its track is in the online copy now; bring it in
     if (SJOBS.list.some(x => x.status === 'done' && before.has(x.id) && before.get(x.id) !== 'done')) cloudSyncNow('job-done')
     if (!SJOBS.loaded) { SJOBS.loaded = true; SJOBS.list.forEach(x => { if (x.status === 'done' || x.status === 'failed') SJOBS.seenDone.add(x.id) }) }
@@ -17341,6 +17353,7 @@ function sjobProgress(x, now) {
   return { pct, eta, spentMin: Math.floor(spent / 60000) }
 }
 // the header button (after the cost chip): a badge while tracks are being written, and a dropdown listing every one of them
+function sjobCostText(x) { return x.costUsd != null ? ' · ' + formatSgdChip(x.costUsd * AI_USD_TO_SGD) + (x.requests ? ' · ' + x.requests + ' requests' : '') : '' }
 function ServerJobsButton() {
   const s = useServerJobs()
   const [open, setOpen] = useState(false)
@@ -17382,8 +17395,8 @@ function ServerJobsButton() {
             <div style={{ height: 6, borderRadius: 3, background: '#1e293b', overflow: 'hidden', marginTop: 4 }}><div style={{ width: p.pct + '%', height: '100%', background: 'linear-gradient(90deg,#38bdf8,#818cf8)', transition: 'width 1s linear' }} /></div>
             <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>{lastLine(x) || 'starting…'}</div>
           </div>) })}
-        {fresh.map(x => <div key={x.id} style={{ ...row, display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
-        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8', display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{x.status !== 'done' && x.error ? ' — ' + String(x.error).slice(0, 80) : ''}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {fresh.map(x => <div key={x.id} style={{ ...row, display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' + sjobCostText(x) : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8', display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'}{sjobCostText(x)} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{x.status !== 'done' && x.error ? ' — ' + String(x.error).slice(0, 80) : ''}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
         {(fresh.length + recent.length) > 1 && <button onClick={() => sjobsHide(fresh.concat(recent).map(x => x.id))} style={{ marginTop: 8, width: '100%', background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '6px', fontSize: 12 }}>Delete all finished notices</button>}
         {s.error && <div style={{ color: '#fca5a5', marginTop: 6 }}>{s.error}</div>}
       </div>}

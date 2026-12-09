@@ -25294,6 +25294,7 @@ function finaliseThaiTrackPhonetics(pairs, lex, onLog) {
   const keys = [...lex.keys()].filter(Boolean).sort((a, b) => b.length - a.length)
   const out = (pairs || []).map(p => {
     if (!p || !p.thai || !/[\u0E00-\u0E7F]/.test(p.thai)) return p
+    p = thaiTimeRepairPair(p)      // v787: the clock time's a.m. / p.m. is written into the English and the cue
     stats.pairs++
     const q = { ...p }
     let missing = []
@@ -26299,7 +26300,7 @@ function thaiScenePolishPrompt(sc, allowed, names, earlier, cc) {
     '• keep each line\'s SPEAKER and its target word; keep the line count; change nothing that is already good\n' +
     '• use ONLY these Thai words (plus the target words and ครับ ค่ะ คะ นะ): ' + allowed.slice(0, 380).join(' ') + '\n' +
     '• for each line you change, also give its natural English and a short cue: the speaking act + exactly what the Thai says, second person ("Ask where the sugar is.")\n' +
-    THAI_NATURALNESS_GUIDE_V701 + thaiSingGuide() +
+    THAI_NATURALNESS_GUIDE_V701 + thaiSingGuide() + thaiTrackFixesGuide() +
     'Return ONLY JSON: {"lines":[{"n":12,"thai":"...","english":"...","cue":"..."}]} with ONLY the lines you changed ({"lines":[]} when the scene is already good)' +
     (sc.lines.some(l => l.framing) ? '; an opening / closing line is named by its label ({"n":"C1",…})' : '') + '.'
 }
@@ -27787,7 +27788,7 @@ function buildThaiLanguageQcPrompt(pairs, allowedWords) {
     '"\u0e15\u0e2d\u0e19\u0e40\u0e27\u0e25\u0e32\u0e2a\u0e32\u0e21". Do NOT reject playful or large numbers when the context\n' +
     'genuinely supports them. Prefer a simple plausible sentence over a creative\n' +
     'strange one.\n\n' +
-    (oct13On() ? THAI_NATURALNESS_GUIDE.replace('write the natural form', 'reject these and give the natural form') + (dailyV693On() ? THAI_NATURALNESS_GUIDE_V701 : '') + thaiSingGuide() + '\n' : '') +
+    (oct13On() ? THAI_NATURALNESS_GUIDE.replace('write the natural form', 'reject these and give the natural form') + (dailyV693On() ? THAI_NATURALNESS_GUIDE_V701 : '') + thaiSingGuide() + thaiTrackFixesGuide() + '\n' : '') +
     'Do NOT comment on which words a learner has studied. Do NOT suggest words\n' +
     'outside this list:\n' + (allowedWords || []).slice(0, 300).join(' ') + '\n\n' +
     'If a sentence is awkward, incomplete, or the English does not match, give a\n' +
@@ -28314,7 +28315,7 @@ async function generateWordLines(target, scene, charA, charB, prevLines, vocab, 
     '• GRAMMAR: sentences must be complete and natural spoken Thai — the kind real friends say to each other\n' +
     // Oct13: this used to ASK for commas (contradicting the orthography rule above) — the live track had ของฝากนี่ถูกมาก, เอาไหมครับ
     (oct13On() ? '• PAUSES: Thai marks a pause with a SPACE, never a comma: ผมไปตลาดมา เจอของสวยมากเลยครับ\n' +
-    THAI_NATURALNESS_GUIDE + (dailyV693On() ? THAI_NATURALNESS_GUIDE_V701 : '') + thaiSingGuide() +
+    THAI_NATURALNESS_GUIDE + (dailyV693On() ? THAI_NATURALNESS_GUIDE_V701 : '') + thaiSingGuide() + thaiTrackFixesGuide() +
     vocabStagePromptRule(knownWords.length)
       : '• COMMAS: add commas where natural speech pauses occur — after topic-setting phrases, before the main comment, e.g. ผมไปตลาดมา, เจอของสวยมากเลยครับ\n') +
     (target && target.thai === 'ไม่ทราบว่า' ? '' : '• VARIETY: NEVER start a line with ไม่ทราบว่า — banned completely. Use: ไม่รู้, ไม่แน่ใจ, อาจจะ, คงจะ, น่าจะ, จริงๆ เหรอ, ยังไม่รู้เลย\n') +
@@ -30359,7 +30360,7 @@ const THAI_GREET_POOL = [
 // the keyword records of the framing words (they are rated like any word; they are NOT part of the 30 the audit counts)
 function thaiFramingKeywords(fw, kwOf) {
   if (!fw) return []
-  return ['open', 'close'].map(k => fw[k] ? { ...(kwOf ? kwOf(fw[k]) : { thai: fw[k].thai, english: fw[k].english, wordId: fw[k].id, rating: null }), framing: k } : null).filter(Boolean)
+  return ['open', 'close'].map(k => { if (!fw[k]) return null; const base = kwOf ? kwOf(fw[k]) : { thai: fw[k].thai, english: fw[k].english, wordId: fw[k].id, rating: null }; return { ...base, ...(THAI_FIXES.on ? { phonetic: thaiFramingPhonetic(base) } : {}), framing: k } }).filter(Boolean)
 }
 // the phrase entry for a due greeting / parting word: the pool's own entry when the word is one of them, else one built from the word itself
 function thaiGreetingEntryForWord(w, kind) {
@@ -48462,7 +48463,7 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
   const phoneticOf   = p => (!p ? '' : ((_tl === 'zh' || _tl === 'yue') ? (p.pinyin || p.phonetic || '')       // yue: pinyin holds the Yale
                                       : _tl === 'ja' ? (p.romaji || p.phonetic || '') : (p.phonetic || '')))
   const readingOf    = p => (!p ? '' : (p.reading || ''))
-  const pairs = track.pairs || []
+  const pairs = thaiPlayerPairs(track)   // v787: a saved Thai track shows its clock times with a.m. / p.m. (nothing stored is changed)
   const [idx, setIdx] = useState(track.bookmark || 0)
   // v780: the Player opens at the top of the page (the page used to keep the scroll position of the screen before it, which put the controls under the header)
   useEffect(() => { if (!playerFitOn()) return; try { window.scrollTo(0, 0) } catch (e) {} }, [])
@@ -48476,7 +48477,7 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
   const [speaking, setSpeaking] = useState(false)
   const [countdown, setCountdown] = useState(1)
   const [lessonDone, setLessonDone] = useState(!!startCompleted)   // §7 resume the rating screen after QC
-  const [keywords, setKeywords] = useState((track.keywords || []).concat(track.framingWords || []).map(k => ({ ...k, rating: null })))   // v724: the opening / closing words are rated with the rest
+  const [keywords, setKeywords] = useState((track.keywords || []).concat(track.framingWords || []).map(k => ({ ...k, rating: null, phonetic: k.framing && !k.phonetic ? thaiFramingPhonetic(k) : k.phonetic })))   // v724: the opening / closing words are rated with the rest
   const [allRated, setAllRated] = useState(false)
   const [voices, setVoices] = useState([])
   const [thaiSpeed, setThaiSpeed] = useState(() => { try { const s = localStorage.getItem('tt-speed'); return s ? parseFloat(s) : 0.8 } catch { return 0.8 } })
@@ -52447,6 +52448,118 @@ function thaiLexicalSenseProblems(p, targetSurface) {
     out.push({ id: 'TRANSLATION_IS_GLOSS', code: 'CUE_MISMATCH', why: 'the English copies the dictionary gloss ("' + en.match(/[^.?!]*classifier[^.?!]*/i)?.[0] + '") instead of translating the sentence' })
   if (/^พี่(?!น้อง|สาว|ชาย)/.test(th.trim()) && /(ไหม|มั้ย|อะไร|ไหน|ใคร|ทำไม|ยังไง|เมื่อไหร่|เท่าไหร่|คะ|ครับ)\s*[?？]?$/.test(th) && /[?？]\s*$/.test(en) && /\bolder (brother|sister|sibling)\b/.test(en))
     out.push({ id: 'PHI_ADDRESS_TERM', code: 'CUE_MISMATCH', why: 'พี่ opens a question to the listener — it is an address term ("you", to someone a little older), not "older brother / sister"' })
+  thaiTrackFixesProblems(p).forEach(x => out.push(x))      // v787
+  return out
+}
+// ══ v787 — FIXES FROM EIGHT LIVE DAILY TRACKS ═════════════════════════════════════════════════════════════════════════
+// (1) the Review screen showed no romanisation for the greeting / parting words (it only knew the 35 targets);
+// (2) clock times lost their am / pm in the English and the cue ("at five" for ห้าโมงเย็น) although the Thai says it;
+// (3) cue / translation shapes that make no sense (a cue that tells him to tell him, "she don't", the English copied from the cue).
+// One switch: thaiTrackFixesSetEnabled(false) takes all of it away again (the v786 behaviour).
+const THAI_FIXES = { on: true }
+function thaiTrackFixesSetEnabled(on) { THAI_FIXES.on = !!on }
+function thaiTrackFixesOn() { return !!THAI_FIXES.on }
+const THAI_FIXES_GUIDE_LINE =
+  '  - CLOCK TIMES: when the Thai gives a clock time, the English and the cue write it with a.m. / p.m. (ห้าโมงเย็น = 5 p.m., สามทุ่ม = 9 p.m., หนึ่งทุ่ม = 7 p.m., ตีสอง = 2 a.m., เก้าโมงเช้า = 9 a.m.) — never "at five" alone; ' +
+    'say the period in Thai too (ตีหนึ่ง–ตีห้า, หกโมงเช้า–สิบเอ็ดโมง, บ่ายโมง–บ่ายสี่โมง, สี่โมงเย็น–หกโมงเย็น, หนึ่งทุ่ม–ห้าทุ่ม), never a bare สามโมง / หกโมง\n' +
+  '  - CUES: a cue is one imperative that stands alone — no He / She / They narration, no "Say you did" (say WHAT you did), no "Tell him to tell him", no "Ask: …" with the sentence inside it, at most 14 words and two speaking acts; ' +
+    'the English is a natural English translation — never a copy of the cue and never "Tell him …"\n'
+function thaiTrackFixesGuide() { return THAI_FIXES.on ? THAI_FIXES_GUIDE_LINE : '' }
+// the Review screen's romanisation of an opening / closing word: its own, else the bank's
+function thaiFramingPhonetic(k) {
+  if (!k) return ''
+  if (k.phonetic) return k.phonetic
+  if (!THAI_FIXES.on) return ''
+  try { const w = thaiCanonicalById().get(k.wordId != null ? k.wordId : k.id); if (w && w.ph) return loadCanonicalThaiPhonetic(w.ph, w.t) || '' } catch (e) {}
+  return ''
+}
+// the Thai clock: ตี 1–5 · 6–11 โมงเช้า (7–11 bare) · บ่ายโมง–บ่ายสี่โมง · 4–6 โมงเย็น · 1–5 ทุ่ม. The period is in the Thai, so it can be written into the English.
+const _THN = { 'หนึ่ง': 1, 'เอ็ด': 1, 'สอง': 2, 'สาม': 3, 'สี่': 4, 'ห้า': 5, 'หก': 6, 'เจ็ด': 7, 'แปด': 8, 'เก้า': 9, 'สิบ': 10, 'สิบเอ็ด': 11, 'สิบสอง': 12 }
+const _THNW = '(?:สิบเอ็ด|สิบสอง|สิบ|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|\\d{1,2})'
+const _thnVal = t => /^\d+$/.test(t) ? Number(t) : _THN[t]
+const THAI_CLOCK_RULES = [
+  { re: new RegExp('บ่าย(' + _THNW + ')?โมง', 'g'), val: m => (m[1] ? _thnVal(m[1]) : 1), ok: h => h >= 1 && h <= 4, mer: 'p.m.' },
+  { re: new RegExp('(' + _THNW + ')โมงเย็น', 'g'), val: m => _thnVal(m[1]), ok: h => h >= 4 && h <= 6, mer: 'p.m.' },
+  { re: new RegExp('(' + _THNW + ')โมงเช้า', 'g'), val: m => _thnVal(m[1]), ok: h => h >= 6 && h <= 11, mer: 'a.m.' },
+  { re: new RegExp('(' + _THNW + ')ทุ่ม', 'g'), val: m => _thnVal(m[1]) + 6, ok: h => h >= 7 && h <= 11, mer: 'p.m.' },
+  { re: new RegExp('ตี(' + _THNW + ')', 'g'), val: m => _thnVal(m[1]), ok: h => h >= 1 && h <= 5, mer: 'a.m.' },
+  { re: new RegExp('(?<!บ่าย)(?<!ชั่ว)(' + _THNW + ')โมง(?!เช้า|เย็น|ไหน)', 'g'), val: m => _thnVal(m[1]), ok: h => h >= 7 && h <= 11, mer: 'a.m.' },
+]
+function thaiClockTimes(thai) {
+  const s = String(thai || '').replace(/\s+/g, '')
+  if (!s || /ครึ่ง|นาที/.test(s)) return []
+  const out = [], taken = []
+  THAI_CLOCK_RULES.forEach(r => {
+    for (const m of s.matchAll(r.re)) {
+      const h = r.val(m), a = m.index, b = a + m[0].length
+      if (h == null || !r.ok(h) || taken.some(t => a < t[1] && b > t[0])) continue
+      taken.push([a, b]); out.push({ text: m[0], hour: h, mer: r.mer, label: h + ' ' + r.mer, at: a })
+    }
+  })
+  return out.sort((x, y) => x.at - y.at)
+}
+// a bare 1–6 + โมง (สามโมง, หกโมง) is ambiguous in Thai itself (3 am? 3 pm?): the line should say บ่ายสามโมง / หกโมงเย็น
+function thaiClockAmbiguous(thai) {
+  const s = String(thai || '').replace(/\s+/g, '')
+  return !/ครึ่ง|นาที/.test(s) && new RegExp('(?<!บ่าย)(?<!ชั่ว)(?<!สิบ)(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|[1-6])โมง(?!เช้า|เย็น|ไหน)').test(s)
+}
+const THAI_PERIOD_MARK_RE = /\b(?:a\.?m\.?|p\.?m\.?)(?=\W|$)|\b(?:morning|afternoon|evening|noon|midnight|tonight)\b|\bat night\b|\bin the night\b|\b(?:last|tomorrow|yesterday) night\b/i
+const _EN_HOURS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+const THAI_EN_BARE_HOUR_RE = new RegExp("\\b(at|before|until|till|by|around|after|from|to|for|past|since|about)\\s+(" + _EN_HOURS.slice(1).join('|') + "|\\d{1,2})(?:\\s+o'clock)?\\b(?!\\s*(?::\\d|a\\.?m|p\\.?m|thirty|fifteen|forty|fifty|twenty|minutes?|hours?|years?|days?|o'clock))", 'i')
+// English (or a cue) for a line with ONE clock time: the bare "at five" becomes "at 5 p.m." from the Thai. Anything else is left as it is.
+function thaiTimePeriodRepairText(thai, text) {
+  if (!THAI_FIXES.on || typeof text !== 'string' || !text) return text
+  const ts = thaiClockTimes(thai)
+  if (ts.length !== 1 || THAI_PERIOD_MARK_RE.test(text)) return text
+  const t = ts[0], m = text.match(THAI_EN_BARE_HOUR_RE)
+  if (!m) return text
+  const hv = /^\d+$/.test(m[2]) ? Number(m[2]) : _EN_HOURS.indexOf(m[2].toLowerCase())
+  if (hv !== t.hour % 12 && hv !== t.hour) return text
+  return text.replace(THAI_EN_BARE_HOUR_RE, (all, prep, num, off) => prep + ' ' + (text.charAt(off + all.length) === '.' ? t.label.replace(/\.$/, '') : t.label))
+}
+function thaiTimeRepairPair(p) {
+  if (!THAI_FIXES.on || !p || !/[฀-๿]/.test(String(p.thai || ''))) return p
+  const en = thaiTimePeriodRepairText(p.thai, p.english), pr = thaiTimePeriodRepairText(p.thai, p.prompt)
+  return en === p.english && pr === p.prompt ? p : { ...p, english: en, prompt: pr, _timeRepaired: true }
+}
+// the Player shows saved tracks too: the same repair, at display (nothing stored is changed), cached per track
+const _thaiPlayerPairsCache = new WeakMap()
+function thaiPlayerPairs(track) {
+  const src = (track && track.pairs) || []
+  if (!THAI_FIXES.on || !src.length) return src
+  let hit = _thaiPlayerPairsCache.get(src)
+  if (hit) return hit
+  const out = src.map(thaiTimeRepairPair)
+  hit = out.some((q, i) => q !== src[i]) ? out : src
+  _thaiPlayerPairsCache.set(src, hit)
+  return hit
+}
+// objective problems in the English / the cue of one pair (the cue ones need p.prompt, so partial callers skip them)
+function thaiTrackFixesProblems(p) {
+  const out = []
+  if (!THAI_FIXES.on || !p) return out
+  const th = String(p.thai || ''), en = String(p.english || ''), pr = String(p.prompt || '')
+  if (en) {
+    const ts = thaiClockTimes(th), repaired = thaiTimePeriodRepairText(th, en)
+    if ((ts.length || thaiClockAmbiguous(th)) && !THAI_PERIOD_MARK_RE.test(repaired))
+      out.push({ id: 'TIME_NO_PERIOD', code: 'CUE_MISMATCH', why: 'the Thai gives a clock time (' + (ts[0] ? ts[0].text + ' = ' + ts[0].label : 'a bare hour with no period — say บ่ายสามโมง / หกโมงเย็น') + ') but the English has no a.m. / p.m. ("at five")' })
+    if (ts.length === 1) {
+      const pm = /\bp\.?m\b/i.test(en) || /\b(afternoon|evening)\b/i.test(en), am = /\ba\.?m\b/i.test(en) || /\bmorning\b/i.test(en)
+      if ((ts[0].mer === 'p.m.' && am && !pm) || (ts[0].mer === 'a.m.' && pm && !am))
+        out.push({ id: 'TIME_PERIOD_WRONG', code: 'CUE_MISMATCH', why: ts[0].text + ' is ' + ts[0].label + ' — the English says the other half of the day' })
+    }
+    if (/^(?:Tell|Ask|Say)\s+(?:him|her)\b/.test(en) && !/บอก|ถาม|ให้|อย่า|ช่วย|ขอ|พูด/.test(th))
+      out.push({ id: 'TRANSLATION_IS_CUE', code: 'CUE_MISMATCH', why: 'the English is a copy of the cue ("' + en.slice(0, 40) + '…") — it must translate the Thai sentence' })
+  }
+  if (pr) {
+    if (/\b(?:tell|ask)\s+\w+\s+to\s+(?:tell|ask)\s+(?:him|her)\b/i.test(pr)) out.push({ id: 'CUE_TELL_TELL', code: 'CUE_MISMATCH', why: 'the cue says "tell him to tell him" — one instruction to the speaker' })
+    if (/\b(?:he|she|it)\s+don't\b|\bthey\s+doesn't\b/i.test(pr)) out.push({ id: 'CUE_THIRD_PERSON_DONT', code: 'CUE_MISMATCH', why: 'cue grammar: "he / she don\'t"' })
+    if (/^(?:He|She|They)\s+[a-z]+/.test(pr.trim())) out.push({ id: 'CUE_NARRATION', code: 'CUE_MISMATCH', why: 'the cue narrates ("He points out…") — it is an instruction to the speaker (Say / Ask / Tell …)' })
+    if (/\bsay\s+(?:yes,\s*|no,\s*)?you\s+(?:did|do|have|will|can|are)\s*[,.]/i.test(pr)) out.push({ id: 'CUE_SAY_YOU_DID', code: 'CUE_MISMATCH', why: 'the cue says "Say you did" — it must say WHAT you did, so it makes sense on its own' })
+    if (/^(?:Ask|Say|Tell)\b[^:]{0,14}:\s*\S/.test(pr.trim())) out.push({ id: 'CUE_COLON_QUOTE', code: 'CUE_MISMATCH', why: 'the cue quotes the sentence ("Ask: …") — it gives the answer away' })
+    if (/^say\s+(?:can|could|do|does|did|is|are|will|would|should|shall)\s+(?:you|i|we|he|she|it|they)\b/i.test(pr.trim())) out.push({ id: 'CUE_SAY_QUESTION', code: 'CUE_MISMATCH', why: 'a question is "Ask …", not "Say can you …"' })
+    if (pr.trim().split(/\s+/).length > 16) out.push({ id: 'CUE_TOO_LONG', code: 'CUE_MISMATCH', why: 'the cue is over 16 words — one or two speaking acts, at most 14 words' })
+  }
   return out
 }
 function thaiTimeExpressionProblems(thai) {

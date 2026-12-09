@@ -86,10 +86,11 @@ const tryAsync = async f => { try { return { v: await f() } } catch (e) { return
     // TEST CHANGED (17 Nov, header buttons in ja / zh / yue): the Japanese and Mandarin Settings used to be a page of their own that held only the AI Generation Model card, and the call was
     // `<NonThaiExtraView ... />` with no other prop. Settings is now the full Settings screen (LangSettingsView -> Settings) of which the AI Generation Model card is the last card, and the call hands
     // over the teacher's own state and save functions (ctx). The check is the same intent: each of the two screens shows the shared model card in its Settings, and what is left Thai-only explains.
+    // TEST CHANGED (9 Dec, v787): the "Online copy of your data" card (<CloudSyncCard />) sits between the model card and the keep-running card.
     // TEST CHANGED (18 Nov): the model card is now followed by the new "Keep running in the background" card (<KeepRunningCard />) at the end of Settings; the check is otherwise the same.
     T('S3d', 'v688: Japanese and Mandarin Settings show the shared AI Generation Model card; their Thai-only button (Lessons) explains instead of showing an empty page',
       (SRC.match(/<NonThaiExtraView view=\{view\} lang="(ja|zh)" onBack=\{\(\) => setView\('dashboard'\)\}.*ctx=\{\{.*\}\} \/>/g) || []).length === 2 && /if \(view === 'settings'\) return <LangSettingsView lang=\{lang\}/.test(SRC) &&
-      /<Settings lang=\{lang\} onBack=\{onBack\}/.test(SRC) && /<GenerationModelCard \/>\n      <KeepRunningCard \/>\n    <\/div>\n  \)\n\}\n\n\/\/ ── Main App/.test(SRC))
+      /<Settings lang=\{lang\} onBack=\{onBack\}/.test(SRC) && /<GenerationModelCard \/>\n      (?:<CloudSyncCard \/>\n      )?<KeepRunningCard \/>\n    <\/div>\n  \)\n\}\n\n\/\/ ── Main App/.test(SRC))
     T('S7', 'Settings shows "AI Generation Model" with exactly the two labelled choices', /AI Generation Model/.test(SRC) && /label: 'Gemini 2\.5 Flash-Lite', tag: 'Default'/.test(SRC) && /label: 'Claude Haiku 5\.5', tag: 'Experimental'/.test(SRC) && /<GenerationModelCard \/>/.test(SRC)
       && Object.keys(c.ev('AI_GEN_MODELS')).length === 2)
     T('S8', 'the model is stamped on the finished track and its export (finaliseMainTrack, the Thai screen, the export header)',

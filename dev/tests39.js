@@ -33,7 +33,9 @@ const OUTSIDE = SRC.slice(0, SRC.indexOf('// TT_GEN2_BEGIN')) + SRC.slice(SRC.in
       /const _g2on = mode === 'daily' && !resumeDraft && \(await stGet\(TH_GEN2_SETTING_KEY\)/.test(OUTSIDE) && /const \[on, setOn\] = useState\(false\)/.test(OUTSIDE)
     const callers = [...OUTSIDE.matchAll(/await jaGen2MainTrack\(/g)].length, zhC = [...OUTSIDE.matchAll(/await zhGen2MainTrack\(/g)].length, thC = [...OUTSIDE.matchAll(/await thGen2MainPairs\(/g)].length
     T('A2', 'Gen2 reaches learners ONLY through the per-language screen switches (OFF by default, on only when the learner sets it; Thai/Mandarin Daily Track only) and their benchmark mirrors; the shadow pipeline=gen2 branch is unchanged',
-      calls === 5 && branch && jaOnly && screen && callers === 2 && zhC === 2 && thC === 2, { calls, callers, zhC, thC })
+      calls === 5 && branch && jaOnly && screen && callers === 3 && zhC === 3 && thC === 2 &&
+      // v787: the server track (Dec 2026, jaServerTrack / zhServerTrack) is the third caller, and only when the job carries the screen's useGen2 switch
+      (OUTSIDE.match(/if \(o\.useGen2\) \{\s*\n\s*const out = await (?:ja|zh)Gen2MainTrack\(/g) || []).length === 2, { calls, callers, zhC, thC })
     T('A3', 'the Gen2 block writes nothing: no storage, no SRS / vocabulary update, no saved track, no attempt record', !/stSet\(|localStorage|sessionStorage|setVocab|onSave|saveListeningAttempt|saveTrack|window\.storage/.test(G2))
     T('A4', 'Gen2 commits no PROVEN template realisation and uses no fixed phase storyline (no proven frames, no planListeningConversation, no OPEN/DECIDE/ARRANGE phase list)',
       !/proven|PROVEN|planListeningConversation|listeningVerbal|LISTENING_PHASE|'OPEN'|'DECIDE'|'ARRANGE'/.test(G2CODE))

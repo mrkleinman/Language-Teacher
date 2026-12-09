@@ -17289,7 +17289,7 @@ async function serverJobStart(o) {
   if (!o.apiKey) throw new Error('No Gemini key is saved on this device.')
   await cloudSyncNow('job')                                                // the server reads your words from the online copy: bring it up to date first
   if (CLOUD.lastError) throw new Error(CLOUD.lastError)
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lt-access': code }, body: JSON.stringify({ lang: o.lang, mode: o.mode, label: o.label, apiKey: o.apiKey, payload: sjobsClean(o.payload) }) })
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lt-access': code }, body: JSON.stringify({ lang: o.lang, mode: o.mode, label: o.label, apiKey: o.apiKey, genPref: aiGenerationPreference(), payload: sjobsClean(o.payload) }) })
   let j = null; try { j = await r.json() } catch (e) {}
   if (!r.ok) throw new Error((j && (j.message || j.error)) || ('Server answered ' + r.status))
   SJOBS.list = [{ id: j.id, lang: o.lang, mode: o.mode, label: o.label, status: 'queued', createdAt: new Date().toISOString(), log: [] }].concat(SJOBS.list)

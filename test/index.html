@@ -16944,6 +16944,7 @@ function aiHoldTab() {
 //  · never synced: keys, access codes, caches, a generation's recovery saves, device choices (language shown, keep-awake mode), developer/benchmark data.
 const CLOUD_ON_KEY = 'tt-cloud-on'            // this device only: 'off' stops syncing here
 const CLOUD_URL_KEY = 'tt-cloud-url'          // this device only: the server address when the app is not served by the server itself (e.g. GitHub Pages)
+const CLOUD_DEFAULT_SERVER = 'https://lt-language-teacher.netlify.app'   // the owner's Netlify project (data + server functions) when the app is opened from GitHub Pages
 const CLOUD_STATE_KEY = 'tt-cloud-state'      // this device only: per key, the server version and the per-item hashes last agreed on
 const CLOUD = { guess: '', running: null, again: false, timer: null, tick: null, state: null, lastOk: 0, lastError: '', lastNote: '', subs: new Set(), started: false }
 const CLOUD_FIXED_KEYS = ['tt-vocab', 'tt-tracks', 'tt-ja-vocab', 'tt-ja-tracks', 'tt-zh-vocab', 'tt-zh-tracks', 'tt-yue-vocab', 'tt-yue-tracks',
@@ -17027,7 +17028,7 @@ function cloudSetEnabled(on) { try { localStorage.setItem(CLOUD_ON_KEY, on ? 'on
 function cloudServerUrl() {
   let u = ''; try { u = String(localStorage.getItem(CLOUD_URL_KEY) || '').trim() } catch (e) {}
   if (/^https:\/\/[^\s/]+/.test(u)) return u.replace(/\/+$/, '') + '/api/sync'
-  try { if (/\.github\.io$/i.test(location.hostname)) return CLOUD.guess ? CLOUD.guess + '/api/sync' : '' } catch (e) {}   // GitHub Pages has no server functions
+  try { if (/\.github\.io$/i.test(location.hostname)) return (CLOUD.guess || CLOUD_DEFAULT_SERVER) + '/api/sync' } catch (e) {}   // GitHub Pages has no server functions: the owner's Netlify project
   return '/api/sync'
 }
 // no address given: a Netlify site already saved as the Claude server (Settings → AI Generation Model) is the same site, so its address is used
@@ -17186,6 +17187,15 @@ function CloudSyncCard() {
   const s = useCloudStatus()
   const [url, setUrl] = useState(() => { try { return localStorage.getItem(CLOUD_URL_KEY) || '' } catch (e) { return '' } })
   const [msg, setMsg] = useState('')
+  const [code, setCode] = useState('')
+  const [hasCode, setHasCode] = useState(false)
+  useEffect(() => { cloudAccessCode().then(c => setHasCode(!!c)) }, [])
+  // the same site access code the Claude option uses (one code for the owner's server); kept on this device only, never uploaded
+  async function saveCode() {
+    const ok = aiSetAnthropicAccess(code); await stSet(AI_ANTHROPIC_ACCESS_KEY, ok ? String(code).replace(/\s+/g, '') : null); setHasCode(ok); setCode('')
+    setMsg(ok ? '✓ Access code saved on this device. Syncing…' : 'Access code cleared on this device.')
+    if (ok) { CLOUD.state = null; await cloudSyncNow('code'); setMsg(CLOUD.lastError ? '❌ ' + CLOUD.lastError : '✓ Connected. Your data is now kept online.') }
+  }
   const box = { width: '100%', padding: '10px 12px', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: 10, color: 'var(--text)', fontSize: 13, fontFamily: 'DM Mono, monospace', outline: 'none' }
   const btn = { flex: 1, padding: '10px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface2)', color: 'var(--text)', cursor: 'pointer', fontSize: 13, fontFamily: 'Sarabun,sans-serif' }
   const when = s.lastOk ? new Date(s.lastOk).toLocaleString() : 'never'
@@ -17196,7 +17206,12 @@ function CloudSyncCard() {
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 10, cursor: 'pointer' }}>
         <input type="checkbox" checked={s.enabled} onChange={e => cloudSetEnabled(e.target.checked)} /> Keep this device in sync
       </label>
-      <p style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>Server address (leave empty when the app is opened from the server itself)</p>
+      <p style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>Site access code {hasCode ? '(saved on this device ✓)' : '(needed once on each device)'}</p>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+        <input value={code} onChange={e => setCode(e.target.value)} placeholder={hasCode ? '•••• saved' : 'xxxx-xxxx-xxxx-xxxx'} autoComplete="off" autoCapitalize="off" spellCheck={false} style={box} />
+        <button onClick={saveCode} disabled={!code.trim() && !hasCode} style={{ ...btn, flex: '0 0 auto', padding: '10px 14px' }}>{code.trim() || !hasCode ? 'Save' : 'Clear'}</button>
+      </div>
+      <p style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>Server address (leave empty to use {CLOUD_DEFAULT_SERVER.replace('https://', '')})</p>
       <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
         <input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://your-site.netlify.app" style={box} />
         <button onClick={() => setMsg(cloudSetServer(url) ? '✓ Saved.' : '❌ The address must start with https://')} style={{ ...btn, flex: '0 0 auto', padding: '10px 14px' }}>Save</button>

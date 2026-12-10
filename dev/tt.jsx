@@ -17201,11 +17201,16 @@ function CloudSyncCard() {
 async function thaiServerTrack(o) {
   const L = o.L || (() => {})
   const out = await thaiDailyFromTargets({ targets: o.targets, anchors: o.anchors || [], targetCounts: o.targetCounts || null, framing: o.framing || null,
-    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2 })
+    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null })
   let track = out && out.track
   if (!track) return out
   if (o.targetPlan) track.targetPlan = o.targetPlan
   track = stampTrackMode(track, o.mode === 'revision' ? 'revision' : 'daily', []) || track
+  if (o.topic && o.topic.id) {   // the same topic provenance the Thai screen adds on the phone
+    Object.assign(track, { trackType: 'daily', selectionMode: 'topic', topicId: o.topic.id, topicTitle: o.topic.title, topicsVersion: TOPICS_VERSION, qcVersion: QC_VERSION,
+      selectedRevisionTargetIds: (track.selectedTargetIds || []).filter(id => !(track.selectedNewTargetIds || []).includes(id)), topicSkipped: o.topic.topicSkipped || [] })
+    track.trackContext = { ...track.trackContext, selectionMode: 'topic', topicId: o.topic.id }
+  }
   try {
     const _t = thaiTargetsFromTrack(track, o.vocab)
     const _cv = enforceThaiClosedVocabulary(track.pairs || [], buildThaiTrackVocabContext(o.vocab, _t.list, sceneEntitiesOf(track)),
@@ -20938,7 +20943,9 @@ async function thaiDailyFromTargets(o) {
     else if (meta && meta.apiError) L(meta.apiError)
   }, vocab, model, { cancelled: false }, sd)
   await phonP
-  const _kwOf = w => ({ thai: w.thai, english: w.english, wordId: w.id, rating: null, isNew: w.status === 'new', isUnseen: w.status === 'new' && isUnseen(w), phonetic: phon[w.id] || phon[w.thai] || (g2 && w.phonetic) || '' })
+  const _topicNew = Array.isArray(o.topicNewIds) ? new Set(o.topicNewIds) : null    // a Topic Track: "new" is the selector's role, not the word's status
+  const _isNewKw = w => _topicNew ? _topicNew.has(w.id) : w.status === 'new'
+  const _kwOf = w => ({ thai: w.thai, english: w.english, wordId: w.id, rating: null, isNew: _isNewKw(w), isUnseen: _isNewKw(w) && isUnseen(w), phonetic: phon[w.id] || phon[w.thai] || (g2 && w.phonetic) || '' })
   const keywords = g2 ? buildTrackKeywords(g2.targets, g2.targets, [], _kwOf) : buildTrackKeywords(targets, targets, [], _kwOf)
   const sc = (pairs && pairs._sceneContract) || (sd ? buildSceneContract(sd, 'th', { vocab }) : null)
   const track = {
@@ -48554,12 +48561,13 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
               ▶ {mode === 'daily' && thUseGen2 ? 'Generate with the NEW generator (test)' : 'Generate Track from this Scene'}
             </Btn>
             {mode === 'daily' && !resumeDraft && <Gen2Switch settingKey={TH_GEN2_SETTING_KEY} onChange={setThUseGen2} />}
-            {(mode === 'daily' || mode === 'revision') && !resumeDraft && !topic && !(customTargets && customTargets.length && mode !== 'revision') && (
+            {(mode === 'daily' || mode === 'revision') && !resumeDraft && !(customTargets && customTargets.length && mode !== 'revision') && (
               <ServerGenerateButton lang="th" mode={mode} label={'Thai ' + (mode === 'revision' ? 'Revision' : 'Daily') + ' · ' + activeTargets.length + ' words'} apiKey={apiKey} onStarted={onBack}
                 buildPayload={async () => ({ targets: activeTargets, anchors: activeAnchors, targetCounts, scene: sceneDataRef.current,
+                  topic: topic ? { id: topic.id, title: topic.title, selectedNewTargetIds: (_revCanon && _revCanon.selectedNewTargetIds) || [], topicSkipped: (_revCanon && _revCanon.topicSkipped) || [] } : null,
                   framing: mode === 'daily' ? (_framingPick || null) : null,
                   useGen2: mode === 'daily' && (await stGet(TH_GEN2_SETTING_KEY).catch(() => null)) === true,
-                  targetPlan: makeTargetPlan(activeTargets.length, _selection.short && (mode === 'daily' || mode === 'revision')) })} />
+                  targetPlan: makeTargetPlan(activeTargets.length, _selection.short && !topic && (mode === 'daily' || mode === 'revision')) })} />
             )}
             <Btn onClick={() => { sceneDataRef.current = null; setSceneData(null); setSessionTargets(null); setSessionAnchors(null); setPhase('starting') }}
               variant="secondary" style={{ width:'100%', justifyContent:'center' }}>

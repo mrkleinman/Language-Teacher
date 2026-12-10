@@ -20,6 +20,16 @@ async function handle(req) {
     const { blobs } = await store.list({ prefix: "job-" });
     const since = Date.now() - 3 * 24 * 3600 * 1000;
     const jobs = (await Promise.all(blobs.map((b) => store.get(b.key, { type: "json" }).catch(() => null)))).filter((j) => j && Date.parse(j.createdAt) > since);
+    // a run the platform cut off (the 15 minute limit, or a restart) never writes its own ending: close it here so it does not stay "running" for ever
+    const now = Date.now();
+    await Promise.all(jobs.map(async (j) => {
+      const idleMin = (now - Date.parse(j.updatedAt || j.createdAt)) / 60000;
+      if ((j.status === "running" && idleMin > 20) || (j.status === "queued" && idleMin > 5)) {
+        j.status = "failed"; j.finishedAt = new Date().toISOString();
+        j.error = "The server stopped before this track was finished (a run is limited to 15 minutes). Please start it again.";
+        try { await writeJob(j); } catch (e) {}
+      }
+    }));
     jobs.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     return json(200, { jobs: jobs.slice(0, 30) });
   }

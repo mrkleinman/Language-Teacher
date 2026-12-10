@@ -14,6 +14,14 @@ export default async (req) => {
   const flush = async (force) => { if (!force && Date.now() - lastWrite < 8000) return; lastWrite = Date.now(); job.log = lines.slice(-40); try { await writeJob(job); } catch (e) {} };
   const L = (m) => { lines.push(String(m).slice(0, 400)); flush(false); };
   job.status = "running"; job.startedAt = new Date().toISOString(); await writeJob(job);
+  // the platform ends a background run at 15 minutes without a word: say so ourselves at 14
+  const giveUp = setTimeout(async () => {
+    if (job.status !== "running") return;
+    job.status = "failed"; job.finishedAt = new Date().toISOString();
+    job.error = "This track took longer than the server's 15 minute limit and was stopped. Please start it again (a smaller track, or Gemini, is faster).";
+    lines.push("⏱ " + job.error); job.log = lines.slice(-40);
+    try { await writeJob(job); } catch (e) {}
+  }, 14 * 60 * 1000);
   let eng = null;
   try {
     const payload = await jobsStore().get("payload-" + job.id, { type: "json" });
@@ -51,6 +59,7 @@ export default async (req) => {
     L("⛔ " + job.error);
   } finally {
     try { eng && eng.stop(); } catch (e) {}
+    clearTimeout(giveUp);
     try { await jobsStore().delete("payload-" + job.id); } catch (e) {}
     job.finishedAt = new Date().toISOString();
     await flush(true);

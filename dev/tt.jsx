@@ -22057,7 +22057,7 @@ function v684GenPrompt(lang, exs, allowedList, scaffold, cc, o) {
     'Each line must carry out its purpose, respond to the line before it in its exchange, and use its TARGET in exactly the stated sense. ' +
     'Length: ' + cc.preferredMin + '–' + cc.preferredMax + ' ' + cc.unitName + ' per line, never more than ' + cc.hardMax + '.\n' +
     'Use ONLY these words: ' + allowedList.join(' ') + '; plus grammar building blocks: ' + scaffold.join(' ') + '. If an idea needs another word, say it differently.\n' +
-    (lang === 'ja' ? 'Casual speech between friends (no です/ます, うん not はい); polite です/ます to staff and strangers. Japanese often leaves out 私 / あなた, but the learner must practise them: use 私 / あなた / 彼 / 彼女 / 私たち (any of these in the word list) in about one line in three, where a speaker really would say them (a contrast, a question, a first mention). Write kanji as the word list writes them; give "reading" (hiragana) and "romaji".\n' : '') +
+    (lang === 'ja' ? 'Casual speech between friends (no です/ます, うん not はい); polite です/ます to staff and strangers. A casual yes/no question that has no question word (何 どこ いつ なぜ どれ どう いくら 誰 …) ends in の？ rather than a bare rising verb: 来るの？ 食べるの？ 好きなの？ 忙しいの？ (a noun or な-adjective takes なの？). Questions with a question word, and polite か questions, stay as they are. Japanese often leaves out 私 / あなた, but the learner must practise them: use 私 / あなた / 彼 / 彼女 / 私たち (any of these in the word list) in about one line in three, where a speaker really would say them (a contrast, a question, a first mention). Write kanji as the word list writes them; give "reading" (hiragana) and "romaji".\n' : '') +
     (lang === 'zh' ? 'Casual-polite spoken Mandarin. Do not give pinyin (it is computed). The learner must practise the pronouns: use 我 / 你 / 他 / 她 / 我们 (any of these in the word list) in about one line in three, where a speaker really would say them.\n' : '') +
     (lang === 'th' ? 'A ends with ครับ and says ผม; B ends with ค่ะ (statements) / คะ (questions) and says ฉัน. Do not give a romanisation (it is computed).\n' : '') +
     'For every line also give "english" (an accurate, natural English translation) and "cue": an English instruction that tells the learner the situation, who they are speaking to and what to communicate, so that THIS sentence is the natural answer. ' +
@@ -22419,7 +22419,7 @@ const GEN2_LANG = {
   th: { name: 'Thai', field: 'thai', script: /[฀-๿]/,
     speakers: 'Two adult friends. A is a man: he says ผม and ends polite sentences with ครับ. B is a woman: she says ฉัน and ends statements with ค่ะ and questions with คะ. A sentence that needs a female particle (ค่ะ / คะ) must be spoken by the woman; one that needs ครับ by the man.' },
   ja: { name: 'Japanese', field: 'japanese', script: /[぀-ヿ一-鿿]/,
-    speakers: 'Two adult friends speaking casual Japanese (plain forms, no です/ます except fixed phrases such as すみません or ありがとうございます). Avoid strongly gendered sentence endings.' },
+    speakers: 'Two adult friends speaking casual Japanese (plain forms, no です/ます except fixed phrases such as すみません or ありがとうございます). Avoid strongly gendered sentence endings. A casual yes/no question that has no question word (何 どこ いつ なぜ どれ どう いくら 誰 …) ends in の？ rather than a bare rising verb: 来るの？ 食べるの？ 好きなの？ 忙しいの？ (a noun or な-adjective takes なの？). Questions with a question word, and polite か questions, stay as they are.' },
   zh: { name: 'Mandarin Chinese', field: 'chinese', script: /[一-鿿]/,
     speakers: 'Two adult friends speaking everyday Mandarin (simplified characters, no pinyin in the sentence).' },
 }
@@ -49427,7 +49427,7 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
                 gam/lang merges) must never touch Japanese data. */}
             {_tl === 'zh' || _tl === 'yue' ? (
               <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:10 }}>
-                {Array.isArray(pair.segments) && pair.segments.length > 0 ? (
+                {Array.isArray(pair.segments) && pair.segments.some(s => s && s.pinyin) ? (    // v792: tiles with no sound in them fall back to the sentence's own pinyin / Yale line
                   <div style={tileFont(TILE_FONT_OLD.zh).wrap}>
                     {pair.segments.filter(s => s.type !== 'punct').map((s, si) => (
                       <div key={si} style={tileFont(TILE_FONT_OLD.zh).cell}>
@@ -49443,7 +49443,7 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
               </div>
             ) : _tl === 'ja' ? (
               <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:10 }}>
-                {Array.isArray(pair.segments) && pair.segments.length > 0 && (
+                {Array.isArray(pair.segments) && pair.segments.some(s => s && s.romaji) && (
                   <div style={tileFont(TILE_FONT_OLD.ja).wrap}>
                     {pair.segments.map((s, si) => (
                       <div key={si} style={tileFont(TILE_FONT_OLD.ja).cell}>
@@ -49453,7 +49453,8 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
                     ))}
                   </div>
                 )}
-                {(!pair.segments || !pair.segments.length) && (
+                {/* v792: tiles with no sound in them (a sentence whose word breakdown came back without romaji) used to leave this area blank — the sentence's own romaji is shown instead */}
+                {(!Array.isArray(pair.segments) || !pair.segments.some(s => s && s.romaji)) && (
                   <p className="phon" style={{ fontSize:20, color:tileFontOn() ? 'var(--gold)' : 'var(--muted)', textAlign:'center', maxWidth:360 }}>{phoneticOf(pair)}</p>
                 )}
               </div>

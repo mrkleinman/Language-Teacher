@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v789"/>
+<meta name="app-version" content="v790"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v789';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v789').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v790';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v790').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -17314,6 +17314,9 @@ async function zhServerTrack(o) {
 
 // ── the app side ─────────────────────────────────────────────────────────────────────────────────────────────────────
 const SJOBS = { list: [], subs: new Set(), timer: null, error: '', seenDone: new Set(), loaded: false }
+const SJOB_HIDDEN_KEY = 'tt-sjobs-hidden'                                      // finished notices the learner deleted (this device)
+SJOBS.hidden = (() => { try { return new Set(JSON.parse(localStorage.getItem(SJOB_HIDDEN_KEY) || '[]')) } catch (e) { return new Set() } })()
+function sjobsHide(ids) { ids.forEach(id => SJOBS.hidden.add(id)); try { localStorage.setItem(SJOB_HIDDEN_KEY, JSON.stringify(Array.from(SJOBS.hidden).slice(-300))) } catch (e) {}; sjobsEmit() }
 const SJOB_LANG_NAMES = { th: 'Thai', ja: 'Japanese', zh: 'Mandarin', yue: 'Cantonese' }
 function sjobsUrl() { const u = cloudServerUrl(); return u ? u.replace(/\/api\/sync$/, '/api/jobs') : '' }
 function sjobsEmit() { SJOBS.subs.forEach(f => { try { f() } catch (e) {} }) }
@@ -17332,6 +17335,17 @@ async function serverJobStart(o) {
   sjobsEmit(); sjobsPollSoon(5000)
   return j.id
 }
+// a track written on the server cost what the server's ledger says: show it in the header chip (last track) like a track made on the phone
+const SJOB_COSTED_KEY = 'tt-sjobs-costed'
+function sjobsRecordCosts() {
+  let seen; try { seen = new Set(JSON.parse(localStorage.getItem(SJOB_COSTED_KEY) || '[]')) } catch (e) { seen = new Set() }
+  const done = SJOBS.list.filter(x => x.status === 'done' && x.costUsd != null && !seen.has(x.id))
+  if (!done.length) return
+  done.forEach(x => seen.add(x.id))
+  try { localStorage.setItem(SJOB_COSTED_KEY, JSON.stringify(Array.from(seen).slice(-100))) } catch (e) {}
+  const x = done[0]                                                         // the list is newest first
+  recordLastTrackAiUsage({ costUsd: x.costUsd, total: x.requests || 0, inputTokens: 0, outputTokens: 0, byModel: { server: x.requests || 0 }, ranked: [], dedupedRequests: 0 }, x.trackId, x.lang)
+}
 async function serverJobsRefresh() {
   const url = sjobsUrl(), code = await cloudAccessCode()
   if (!url || !code || !cloudEnabled()) return
@@ -17341,6 +17355,7 @@ async function serverJobsRefresh() {
     const j = await r.json()
     const before = new Map(SJOBS.list.map(x => [x.id, x.status]))
     SJOBS.list = j.jobs || []; SJOBS.error = ''
+    try { sjobsRecordCosts() } catch (e) {}
     // a job that has just finished: its track is in the online copy now; bring it in
     if (SJOBS.list.some(x => x.status === 'done' && before.has(x.id) && before.get(x.id) !== 'done')) cloudSyncNow('job-done')
     if (!SJOBS.loaded) { SJOBS.loaded = true; SJOBS.list.forEach(x => { if (x.status === 'done' || x.status === 'failed') SJOBS.seenDone.add(x.id) }) }
@@ -17374,6 +17389,7 @@ function sjobProgress(x, now) {
   return { pct, eta, spentMin: Math.floor(spent / 60000) }
 }
 // the header button (after the cost chip): a badge while tracks are being written, and a dropdown listing every one of them
+function sjobCostText(x) { return x.costUsd != null ? ' · ' + formatSgdChip(x.costUsd * AI_USD_TO_SGD) + (x.requests ? ' · ' + x.requests + ' requests' : '') : '' }
 function ServerJobsButton() {
   const s = useServerJobs()
   const [open, setOpen] = useState(false)
@@ -17386,9 +17402,10 @@ function ServerJobsButton() {
     return () => { document.removeEventListener('visibilitychange', v); clearInterval(t) }
   }, [])
   if (!cloudEnabled()) return null
-  const running = s.list.filter(x => x.status === 'queued' || x.status === 'running')
-  const fresh = s.list.filter(x => (x.status === 'done' || x.status === 'failed') && !s.seenDone.has(x.id))
-  const recent = s.list.filter(x => (x.status === 'done' || x.status === 'failed') && s.seenDone.has(x.id)).slice(0, 5)
+  const shown = s.list.filter(x => !s.hidden.has(x.id))
+  const running = shown.filter(x => x.status === 'queued' || x.status === 'running')
+  const fresh = shown.filter(x => (x.status === 'done' || x.status === 'failed') && !s.seenDone.has(x.id))
+  const recent = shown.filter(x => (x.status === 'done' || x.status === 'failed') && s.seenDone.has(x.id)).slice(0, 20)
   const name = x => (SJOB_LANG_NAMES[x.lang] || x.lang) + ' ' + (x.mode === 'revision' ? 'Revision' : 'Daily')
   const dismiss = () => { fresh.forEach(x => s.seenDone.add(x.id)); sjobsEmit() }
   const lastLine = x => { const l = (x.log || []).filter(m => m && !/^━━/.test(m)).slice(-1)[0] || (x.log || []).slice(-1)[0] || ''; return String(l).replace(/^[▶━\s]+/, '').slice(0, 90) }
@@ -17414,8 +17431,9 @@ function ServerJobsButton() {
             <div style={{ height: 6, borderRadius: 3, background: '#1e293b', overflow: 'hidden', marginTop: 4 }}><div style={{ width: p.pct + '%', height: '100%', background: 'linear-gradient(90deg,#38bdf8,#818cf8)', transition: 'width 1s linear' }} /></div>
             <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>{lastLine(x) || 'starting…'}</div>
           </div>) })}
-        {fresh.map(x => <div key={x.id} style={row}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</div>)}
-        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8' }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>)}
+        {fresh.map(x => <div key={x.id} style={{ ...row, display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' + sjobCostText(x) : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8', display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'}{sjobCostText(x)} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{x.status !== 'done' && x.error ? ' — ' + String(x.error).slice(0, 80) : ''}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {(fresh.length + recent.length) > 1 && <button onClick={() => sjobsHide(fresh.concat(recent).map(x => x.id))} style={{ marginTop: 8, width: '100%', background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '6px', fontSize: 12 }}>Delete all finished notices</button>}
         {s.error && <div style={{ color: '#fca5a5', marginTop: 6 }}>{s.error}</div>}
       </div>}
     </div>

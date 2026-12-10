@@ -17243,7 +17243,7 @@ async function jaServerTrack(o) {
     return { track: await jazhServerFinish('ja', out.track, { ...o, trackMode }, runId), runId }
   }
   // jaDailyFromTargets ends with the quality check; the save boundary follows
-  const out = await jaDailyFromTargets({ targets: o.targets, selection: o.selection, register: o.register, trackMode, scene: o.scene, vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, runId })
+  const out = await jaDailyFromTargets({ targets: o.targets, selection: o.selection, register: o.register, trackMode, scene: o.scene, vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, runId, concurrency: 4 })
   if (!out || !out.track) return { track: null, stop: (out && out.stop) || 'NO_TRACK', runId }
   const isRev = trackMode === 'revision'
   const held = unreviewedHoldVocab(o.vocab, o.tracks || [], 'ja')
@@ -20998,7 +20998,7 @@ async function jaDailyFromTargets(o) {
     ' new=' + _tc.selectedNewTargetIds.length + (_tc.expectedNewCount != null ? '/' + _tc.expectedNewCount + ' expected' : '') + ' requiredReview=' + _tc.requiredReviewTargetIds.length + ' pipeline=' + PIPELINE_VERSION + ' build=' + APP_BUILD_VERSION)
   try { const _sf = newTargetShortfallReport({ lang: 'ja', selection, targets, vocab, trackMode }); if (_sf) { L(_sf.line); _tc.newShortfall = { requested: _sf.requested, selected: _sf.selected, reason: _sf.reason, eligibleNewCount: _sf.eligibleNewCount, blockedByCeiling: _sf.blockedByCeiling, debtState: _sf.debtState, backfilledReviews: _sf.backfilledReviews } } } catch (e) {}
   const stop = { cancelled: false }
-  let res = await generateJapaneseTrack(targets, vocab, register, apiKey, model, () => {}, m => L(m), stop, scene, { trackContext: _tc, runId, costGuard: _guard })
+  let res = await generateJapaneseTrack(targets, vocab, register, apiKey, model, () => {}, m => L(m), stop, scene, { trackContext: _tc, runId, costGuard: _guard, concurrency: o.concurrency })
   let out = res
   if (out && out.complete === false) {
     let guard = 0, _sweep = 1
@@ -66153,8 +66153,9 @@ async function generateJapaneseTrack(targets, vocab, registerId, apiKey, model, 
     opts: { objectives: _objectives, grammarProgress: _grammarStore, scenePremise: _jaContract && _jaContract.premise, grammarGate: _grammarGate } })
   let groupCalls = 0, groupChecks = 0
   onLog && onLog('\u2139 CHECKS: up to 11 per RECALL \u2014 one check = one candidate attempt for that recall (one group request is check n for each recall it asks for). Validation stages inside every attempt: ' + JA_QUALITY_CHECK_MAP.map(c => c[0]).join(' · '))
-  for (let i = 0; i < targets.length; i++) {
-    if (stopSignal && stopSignal.cancelled) break
+  // the targets are worked one after another on the phone; a server run (which the platform ends after 15 minutes) works up to _go.concurrency of them at once, the results kept in target order
+  const _doTarget = async (i) => {
+    if (stopSignal && stopSignal.cancelled) return
     // v672 §3 — no efficiency abort: only the whole-track COST_LIMIT_REACHED stops PAID generation; remaining groups still
     // get their deterministic fallback candidates (generateTargetGroup skips paid rounds after a hard stop)
     const t = targets[i]
@@ -66203,9 +66204,13 @@ async function generateJapaneseTrack(targets, vocab, registerId, apiKey, model, 
         targetIdx: i, targetId: t.id, recallIndex: r, checkTier: sl.checkTier, checkHistory: (l._checkHistory || []).slice(), fallback: !!l._fallback, source: JA_TIER_SOURCE(sl.checkTier), accepted: true })
     }
     missingRecalls.filter(m => m.targetId === t.id).forEach(m => { m.previousRecalls = mapped.map(x => x.japanese) })
-    perTarget.push(mapped)
+    perTarget[i] = mapped
     onProgress && onProgress(doneRecall, totalRecall, [], { targetIdx: i, targetId: t.id, completed: true, recallsCompleted: mapped.length })
   }
+  { let _next = 0
+    const _conc = Math.max(1, Math.min(6, Math.floor(Number(_go.concurrency)) || 1))
+    await Promise.all(Array.from({ length: _conc }, async () => { for (;;) { const i = _next++; if (i >= targets.length || (stopSignal && stopSignal.cancelled)) return; await _doTarget(i) } }))
+    const _kept = perTarget.filter(Boolean); perTarget.length = 0; _kept.forEach(x => perTarget.push(x)) }
   onLog && onLog('\u2139 TARGET-GROUP GENERATION: ' + perTarget.length + ' target group(s) · ' + groupCalls + ' paid generation call(s) · ' + groupChecks + ' quality check(s) · ' +
     recallCount + '/' + totalRecall + ' recalls accepted')
   { const _nMod = perTarget.reduce((a, set) => a + set.filter(p => p && p._module).length, 0)

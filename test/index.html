@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v792"/>
+<meta name="app-version" content="v793"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v792';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v792').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v793';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v793').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -17237,7 +17237,7 @@ function CloudSyncCard() {
 async function thaiServerTrack(o) {
   const L = o.L || (() => {})
   const out = await thaiDailyFromTargets({ targets: o.targets, anchors: o.anchors || [], targetCounts: o.targetCounts || null, framing: o.framing || null,
-    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null })
+    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0 })
   let track = out && out.track
   if (!track) return out
   if (o.targetPlan) track.targetPlan = o.targetPlan
@@ -17393,6 +17393,21 @@ function sjobProgress(x, now) {
   const eta = x.status === 'queued' ? 'starting…' : spent > typical * 1.15 ? 'taking longer than usual' : left < 45000 ? 'almost done' : 'about ' + Math.ceil(left / 60000) + ' min left'
   return { pct, eta, spentMin: Math.floor(spent / 60000) }
 }
+// a job's log as a text file: the job's facts, then the server's own log lines (the newest ones the server keeps), so a failed or slow run can be looked at afterwards
+function sjobLogText(x) {
+  const head = ['Server track log', 'Track: ' + (SJOB_LANG_NAMES[x.lang] || x.lang) + ' ' + (x.mode === 'revision' ? 'Revision' : 'Daily') + (x.label ? ' (' + x.label + ')' : ''), 'Job id: ' + x.id, 'Status: ' + x.status,
+    'Created: ' + (x.createdAt || ''), 'Started: ' + (x.startedAt || ''), 'Finished: ' + (x.finishedAt || ''), 'Last update: ' + (x.updatedAt || ''),
+    x.genPref && x.genPref.model ? 'Model: ' + x.genPref.model : 'Model: Gemini', x.costUsd != null ? 'Cost: US$' + Number(x.costUsd).toFixed(4) + (x.requests ? ' · ' + x.requests + ' requests' : '') : '',
+    x.error ? 'Error: ' + x.error : '', x.trackId ? 'Track id: ' + x.trackId : '', 'App version: ' + (typeof APP_VERSION !== 'undefined' ? APP_VERSION : ''), '']
+  const lines = Array.isArray(x.log) ? x.log : []
+  return head.filter(Boolean).join('\n') + '\n\n--- log (' + lines.length + ' line' + (lines.length === 1 ? '' : 's') + ', the newest the server kept) ---\n' + lines.join('\n') + '\n'
+}
+function sjobDownloadLog(x) {
+  const stamp = String(x.finishedAt || x.updatedAt || x.createdAt || new Date().toISOString()).replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
+  const blob = new Blob([sjobLogText(x)], { type: 'text/plain' }), url = URL.createObjectURL(blob), a = document.createElement('a')
+  a.href = url; a.download = 'server-track-log-' + (x.lang || 'x') + '-' + (x.mode || 'daily') + '-' + stamp + '.txt'
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000)
+}
 // the header button (after the cost chip): a badge while tracks are being written, and a dropdown listing every one of them
 function sjobCostText(x) { return x.costUsd != null ? ' · ' + formatSgdChip(x.costUsd * AI_USD_TO_SGD) + (x.requests ? ' · ' + x.requests + ' requests' : '') : '' }
 function ServerJobsButton() {
@@ -17429,15 +17444,15 @@ function ServerJobsButton() {
           <b style={{ fontSize: 13 }}>☁️ Tracks on the server</b>
           <button onClick={() => { dismiss(); setOpen(false) }} style={{ background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '2px 10px', fontSize: 11 }}>Close</button>
         </div>
-        {!running.length && !fresh.length && !recent.length && <div style={{ color: '#94a3b8', padding: '6px 0' }}>Nothing is being written right now. Use “☁️ Write it on the server” on a scene preview to start a track; you can leave the app while it writes.</div>}
+        {!running.length && !fresh.length && !recent.length && <div style={{ color: '#94a3b8', padding: '6px 0' }}>Nothing is being written right now. Use “Generate Track” on a scene preview to start a track; it is written on the server, so you can leave the app while it writes.</div>}
         {running.map(x => { const p = sjobProgress(x, now); return (
           <div key={x.id} style={row}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b>{name(x)}</b><span style={{ color: '#7dd3fc' }}>{p.pct}% · {p.eta}</span></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}><b>{name(x)}</b><span style={{ color: '#7dd3fc', flex: 1, textAlign: 'right' }}>{p.pct}% · {p.eta}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button></div>
             <div style={{ height: 6, borderRadius: 3, background: '#1e293b', overflow: 'hidden', marginTop: 4 }}><div style={{ width: p.pct + '%', height: '100%', background: 'linear-gradient(90deg,#38bdf8,#818cf8)', transition: 'width 1s linear' }} /></div>
             <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>{lastLine(x) || 'starting…'}</div>
           </div>) })}
-        {fresh.map(x => <div key={x.id} style={{ ...row, display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' + sjobCostText(x) : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
-        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8', display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'}{sjobCostText(x)} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{x.status !== 'done' && x.error ? ' — ' + String(x.error).slice(0, 80) : ''}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {fresh.map(x => <div key={x.id} style={{ ...row, display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' + sjobCostText(x) : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8', display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'}{sjobCostText(x)} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{x.status !== 'done' && x.error ? ' — ' + String(x.error).slice(0, 80) : ''}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
         {(fresh.length + recent.length) > 1 && <button onClick={() => sjobsHide(fresh.concat(recent).map(x => x.id))} style={{ marginTop: 8, width: '100%', background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '6px', fontSize: 12 }}>Delete all finished notices</button>}
         {s.error && <div style={{ color: '#fca5a5', marginTop: 6 }}>{s.error}</div>}
       </div>}
@@ -17458,7 +17473,7 @@ function ServerGenerateButton({ lang, mode, label, apiKey, buildPayload, onStart
   return (
     <div>
       <button onClick={go} disabled={busy} style={{ width: '100%', padding: '13px', borderRadius: 10, border: '1px solid #38bdf8', background: 'rgba(56,189,248,0.10)', color: '#7dd3fc', fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'Sarabun,sans-serif' }}>
-        {busy ? 'Sending…' : '☁️ Write it on the server (you can leave the app)'}
+        {busy ? 'Sending…' : 'Generate Track'}
       </button>
       {msg && <p style={{ fontSize: 12, marginTop: 6, color: msg.startsWith('❌') ? '#ef4444' : '#10b981' }}>{msg}</p>}
     </div>
@@ -20977,7 +20992,7 @@ async function thaiDailyFromTargets(o) {
     if (meta && meta.recallAccepted) return
     if (meta && meta.wordStatus) L('━━ ' + meta.wordStatus)
     else if (meta && meta.apiError) L(meta.apiError)
-  }, vocab, model, { cancelled: false }, sd)
+  }, vocab, model, { cancelled: false }, sd, o.throttleMs != null ? { throttleMs: o.throttleMs } : undefined)
   await phonP
   const _topicNew = Array.isArray(o.topicNewIds) ? new Set(o.topicNewIds) : null    // a Topic Track: "new" is the selector's role, not the word's status
   const _isNewKw = w => _topicNew ? _topicNew.has(w.id) : w.status === 'new'
@@ -31082,7 +31097,7 @@ async function thaiFreshFraming(sd, o, log) {
   }
   return out
 }
-async function generateConversationTrack(targets, anchors, apiKey, onProgress, vocab, model, stopSignal, preScene) {
+async function generateConversationTrack(targets, anchors, apiKey, onProgress, vocab, model, stopSignal, preScene, genOpts) {
   const GEN_MODEL = geminiModelId(model)             // v648: Gemini only (Flash-Lite unless a Gemini model is passed)
   const _thLedger = beginGenerationLedger('th')       // v672 §1 — this run's per-recall check ledger (shared model)
   const allPairs = []
@@ -31442,7 +31457,8 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
     while (srcs.length < 3) srcs.push('')
     onProgress && onProgress(allPairs.length, targets.length*3, { targetThai:target.thai, allPairs:[...allPairs], checkCounts: [1, 2, 3].map(r => _thLedger.count(target.id, r)), checkHistories: [1, 2, 3].map(r => _thLedger.history(target.id, r).map(e => e.index)) }, [1, 2, 3].map(r => (tagged.find(p => p.recallIndex === r && p.pairType === 'content') || {})._source || ''), i)
     // Throttle to avoid rate limiting
-    if (i < targets.length - 1) await appSleep(5000)
+    // the phone pauses 5 s between targets; a server run (15 minute limit, no shared rate allowance to protect) passes throttleMs: 0
+    { const _thr = genOpts && genOpts.throttleMs != null ? Math.max(0, Number(genOpts.throttleMs) || 0) : 5000; if (_thr && i < targets.length - 1) await appSleep(_thr) }
   }
 
   // v723 — yes-and Daily: one short yes-and line between exchanges that meet with the same speaker (one model call; a failing bridge is dropped)
@@ -48592,10 +48608,11 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
               return <GenTargetPreview targets={_wd} availableCount={_avail} textOf={w => w.thai} subOf={w => w.phonetic}
                 basics={_ph.map(w => ({ id:w.id, text:w.thai, sub:w.phonetic, english:w.english, role:_role(w) }))} />
             })()}
+            {!(cloudEnabled() && (mode === 'daily' || mode === 'revision') && !resumeDraft && !(customTargets && customTargets.length && mode !== 'revision')) && (   // v793: with the server button showing ("Generate Track"), the on-phone button is hidden
             <Btn onClick={() => { setGenLog([]); setPairsDone(0); setBrickSources({}); setBrickChecks({}); setBrickHist({}); setSessionTargets(null); setSessionAnchors(null); setPhase('starting') }}
               style={{ width:'100%', justifyContent:'center', fontSize:15, padding:'14px' }}>
               ▶ {mode === 'daily' && thUseGen2 ? 'Generate with the NEW generator (test)' : 'Generate Track from this Scene'}
-            </Btn>
+            </Btn>)}
             {mode === 'daily' && !resumeDraft && <Gen2Switch settingKey={TH_GEN2_SETTING_KEY} onChange={setThUseGen2} />}
             {(mode === 'daily' || mode === 'revision') && !resumeDraft && !(customTargets && customTargets.length && mode !== 'revision') && (
               <ServerGenerateButton lang="th" mode={mode} label={'Thai ' + (mode === 'revision' ? 'Revision' : 'Daily') + ' · ' + activeTargets.length + ' words'} apiKey={apiKey} onStarted={onBack}
@@ -59580,7 +59597,8 @@ function MandarinGenerator({ vocab, targets, selection, cred, trackMode, tracks,
           {[..._fr.open, ..._fr.close].map(_line)}
         </div>
         <GenTargetPreview targets={targets} availableCount={_inv.allContent.length} textOf={w => w.chinese} subOf={w => w.pinyin} basics={_basics} />
-        <Btn onClick={() => startGeneration(null)} style={{ width:'100%', justifyContent:'center', fontSize:15, padding:'14px' }}>{'\u25B6'} Generate Track from this Scene</Btn>
+        {!(cloudEnabled() && (trackMode === 'daily' || trackMode === 'revision' || trackMode === 'srs')) && (   // v793: with the server button showing ("Generate Track"), the on-phone button is hidden
+        <Btn onClick={() => startGeneration(null)} style={{ width:'100%', justifyContent:'center', fontSize:15, padding:'14px' }}>{'\u25B6'} Generate Track from this Scene</Btn>)}
         {(trackMode === 'daily' || trackMode === 'revision' || trackMode === 'srs') && (
           <ServerGenerateButton lang="zh" mode={trackMode === 'daily' ? 'daily' : 'revision'} label={'Mandarin ' + (trackMode === 'daily' ? 'Daily' : 'Revision') + ' · ' + (targets || []).length + ' words'} apiKey={apiKey}
             onStarted={() => (onServerStarted ? onServerStarted() : onBack())}
@@ -61194,9 +61212,10 @@ function JapaneseGenerator({ vocab, targets, selection, register: registerProp, 
             )}
           </div>
           <TargetHeader />
+          {!(cloudEnabled() && (trackMode === 'daily' || trackMode === 'revision')) && (   // v793: with the server button showing ("Generate Track"), the on-phone button is hidden
           <Btn onClick={runGeneration} style={{ width:'100%', justifyContent:'center', fontSize:15, padding:'14px' }}>
             {'\u25B6'} {useGen2 ? 'Generate with the NEW generator (test)' : 'Generate Track from this Scene'}
-          </Btn>
+          </Btn>)}
           {(trackMode === 'daily' || trackMode === 'revision') && (
             <ServerGenerateButton lang="ja" mode={trackMode} label={'Japanese ' + (trackMode === 'revision' ? 'Revision' : 'Daily') + ' · ' + (targets || []).length + ' words'} apiKey={apiKey}
               onStarted={() => (onServerStarted ? onServerStarted() : onBack())}

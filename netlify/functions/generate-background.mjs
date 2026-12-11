@@ -11,7 +11,7 @@ export default async (req) => {
   if (!job || job.status !== "queued") return new Response(null, { status: 409 });
   const lines = [];
   let lastWrite = 0;
-  const flush = async (force) => { if (!force && Date.now() - lastWrite < 8000) return; lastWrite = Date.now(); job.log = lines.slice(-40); try { await writeJob(job); } catch (e) {} };
+  const flush = async (force) => { if (!force && Date.now() - lastWrite < 8000) return; lastWrite = Date.now(); job.log = lines.slice(-150); try { await writeJob(job); } catch (e) {} };
   const t0 = Date.now();
   const L = (m) => { const e = Math.floor((Date.now() - t0) / 1000); lines.push("[" + Math.floor(e / 60) + ":" + String(e % 60).padStart(2, "0") + "] " + String(m).slice(0, 400)); flush(false); };
   job.status = "running"; job.startedAt = new Date().toISOString(); await writeJob(job);
@@ -20,7 +20,7 @@ export default async (req) => {
     if (job.status !== "running") return;
     job.status = "failed"; job.finishedAt = new Date().toISOString();
     job.error = "This track took longer than the server's 15 minute limit and was stopped. Please start it again (a smaller track, or Gemini, is faster).";
-    lines.push("⏱ " + job.error); job.log = lines.slice(-40);
+    lines.push("⏱ " + job.error); job.log = lines.slice(-150);
     try { await writeJob(job); } catch (e) {}
   }, 14 * 60 * 1000);
   let eng = null;

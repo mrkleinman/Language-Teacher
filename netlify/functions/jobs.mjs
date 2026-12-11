@@ -2,6 +2,7 @@
 //   POST { lang, mode, label, apiKey, payload: { targets, anchors, targetCounts, framing, scene, useGen2 } } → { id }
 //        The Gemini key is passed straight to the job and never stored.
 //   GET  → { jobs: [ { id, lang, mode, label, status, createdAt, updatedAt, log, error, trackId, costUsd } ] } (newest first, last 3 days)
+//        log = the newest 150 lines of the run (the app downloads it from the ☁️ panel)
 import { corsFor, denied, json } from "../lib/common.mjs";
 import { jobsStore, writeJob, LANG_KEYS } from "../lib/jobs.mjs";
 

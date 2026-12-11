@@ -17357,6 +17357,21 @@ function sjobProgress(x, now) {
   const eta = x.status === 'queued' ? 'starting…' : spent > typical * 1.15 ? 'taking longer than usual' : left < 45000 ? 'almost done' : 'about ' + Math.ceil(left / 60000) + ' min left'
   return { pct, eta, spentMin: Math.floor(spent / 60000) }
 }
+// a job's log as a text file: the job's facts, then the server's own log lines (the newest ones the server keeps), so a failed or slow run can be looked at afterwards
+function sjobLogText(x) {
+  const head = ['Server track log', 'Track: ' + (SJOB_LANG_NAMES[x.lang] || x.lang) + ' ' + (x.mode === 'revision' ? 'Revision' : 'Daily') + (x.label ? ' (' + x.label + ')' : ''), 'Job id: ' + x.id, 'Status: ' + x.status,
+    'Created: ' + (x.createdAt || ''), 'Started: ' + (x.startedAt || ''), 'Finished: ' + (x.finishedAt || ''), 'Last update: ' + (x.updatedAt || ''),
+    x.genPref && x.genPref.model ? 'Model: ' + x.genPref.model : 'Model: Gemini', x.costUsd != null ? 'Cost: US$' + Number(x.costUsd).toFixed(4) + (x.requests ? ' · ' + x.requests + ' requests' : '') : '',
+    x.error ? 'Error: ' + x.error : '', x.trackId ? 'Track id: ' + x.trackId : '', 'App version: ' + (typeof APP_VERSION !== 'undefined' ? APP_VERSION : ''), '']
+  const lines = Array.isArray(x.log) ? x.log : []
+  return head.filter(Boolean).join('\n') + '\n\n--- log (' + lines.length + ' line' + (lines.length === 1 ? '' : 's') + ', the newest the server kept) ---\n' + lines.join('\n') + '\n'
+}
+function sjobDownloadLog(x) {
+  const stamp = String(x.finishedAt || x.updatedAt || x.createdAt || new Date().toISOString()).replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
+  const blob = new Blob([sjobLogText(x)], { type: 'text/plain' }), url = URL.createObjectURL(blob), a = document.createElement('a')
+  a.href = url; a.download = 'server-track-log-' + (x.lang || 'x') + '-' + (x.mode || 'daily') + '-' + stamp + '.txt'
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000)
+}
 // the header button (after the cost chip): a badge while tracks are being written, and a dropdown listing every one of them
 function sjobCostText(x) { return x.costUsd != null ? ' · ' + formatSgdChip(x.costUsd * AI_USD_TO_SGD) + (x.requests ? ' · ' + x.requests + ' requests' : '') : '' }
 function ServerJobsButton() {
@@ -17396,12 +17411,12 @@ function ServerJobsButton() {
         {!running.length && !fresh.length && !recent.length && <div style={{ color: '#94a3b8', padding: '6px 0' }}>Nothing is being written right now. Use “☁️ Write it on the server” on a scene preview to start a track; you can leave the app while it writes.</div>}
         {running.map(x => { const p = sjobProgress(x, now); return (
           <div key={x.id} style={row}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b>{name(x)}</b><span style={{ color: '#7dd3fc' }}>{p.pct}% · {p.eta}</span></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}><b>{name(x)}</b><span style={{ color: '#7dd3fc', flex: 1, textAlign: 'right' }}>{p.pct}% · {p.eta}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button></div>
             <div style={{ height: 6, borderRadius: 3, background: '#1e293b', overflow: 'hidden', marginTop: 4 }}><div style={{ width: p.pct + '%', height: '100%', background: 'linear-gradient(90deg,#38bdf8,#818cf8)', transition: 'width 1s linear' }} /></div>
             <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>{lastLine(x) || 'starting…'}</div>
           </div>) })}
-        {fresh.map(x => <div key={x.id} style={{ ...row, display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' + sjobCostText(x) : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
-        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8', display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'}{sjobCostText(x)} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{x.status !== 'done' && x.error ? ' — ' + String(x.error).slice(0, 80) : ''}</span><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {fresh.map(x => <div key={x.id} style={{ ...row, display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' + sjobCostText(x) : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8', display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'}{sjobCostText(x)} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{x.status !== 'done' && x.error ? ' — ' + String(x.error).slice(0, 80) : ''}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
         {(fresh.length + recent.length) > 1 && <button onClick={() => sjobsHide(fresh.concat(recent).map(x => x.id))} style={{ marginTop: 8, width: '100%', background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '6px', fontSize: 12 }}>Delete all finished notices</button>}
         {s.error && <div style={{ color: '#fca5a5', marginTop: 6 }}>{s.error}</div>}
       </div>}

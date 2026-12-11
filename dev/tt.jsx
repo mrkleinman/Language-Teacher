@@ -17201,7 +17201,7 @@ function CloudSyncCard() {
 async function thaiServerTrack(o) {
   const L = o.L || (() => {})
   const out = await thaiDailyFromTargets({ targets: o.targets, anchors: o.anchors || [], targetCounts: o.targetCounts || null, framing: o.framing || null,
-    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null })
+    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0 })
   let track = out && out.track
   if (!track) return out
   if (o.targetPlan) track.targetPlan = o.targetPlan
@@ -20941,7 +20941,7 @@ async function thaiDailyFromTargets(o) {
     if (meta && meta.recallAccepted) return
     if (meta && meta.wordStatus) L('━━ ' + meta.wordStatus)
     else if (meta && meta.apiError) L(meta.apiError)
-  }, vocab, model, { cancelled: false }, sd)
+  }, vocab, model, { cancelled: false }, sd, o.throttleMs != null ? { throttleMs: o.throttleMs } : undefined)
   await phonP
   const _topicNew = Array.isArray(o.topicNewIds) ? new Set(o.topicNewIds) : null    // a Topic Track: "new" is the selector's role, not the word's status
   const _isNewKw = w => _topicNew ? _topicNew.has(w.id) : w.status === 'new'
@@ -31046,7 +31046,7 @@ async function thaiFreshFraming(sd, o, log) {
   }
   return out
 }
-async function generateConversationTrack(targets, anchors, apiKey, onProgress, vocab, model, stopSignal, preScene) {
+async function generateConversationTrack(targets, anchors, apiKey, onProgress, vocab, model, stopSignal, preScene, genOpts) {
   const GEN_MODEL = geminiModelId(model)             // v648: Gemini only (Flash-Lite unless a Gemini model is passed)
   const _thLedger = beginGenerationLedger('th')       // v672 §1 — this run's per-recall check ledger (shared model)
   const allPairs = []
@@ -31406,7 +31406,8 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
     while (srcs.length < 3) srcs.push('')
     onProgress && onProgress(allPairs.length, targets.length*3, { targetThai:target.thai, allPairs:[...allPairs], checkCounts: [1, 2, 3].map(r => _thLedger.count(target.id, r)), checkHistories: [1, 2, 3].map(r => _thLedger.history(target.id, r).map(e => e.index)) }, [1, 2, 3].map(r => (tagged.find(p => p.recallIndex === r && p.pairType === 'content') || {})._source || ''), i)
     // Throttle to avoid rate limiting
-    if (i < targets.length - 1) await appSleep(5000)
+    // the phone pauses 5 s between targets; a server run (15 minute limit, no shared rate allowance to protect) passes throttleMs: 0
+    { const _thr = genOpts && genOpts.throttleMs != null ? Math.max(0, Number(genOpts.throttleMs) || 0) : 5000; if (_thr && i < targets.length - 1) await appSleep(_thr) }
   }
 
   // v723 — yes-and Daily: one short yes-and line between exchanges that meet with the same speaker (one model call; a failing bridge is dropped)

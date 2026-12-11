@@ -17201,7 +17201,7 @@ function CloudSyncCard() {
 async function thaiServerTrack(o) {
   const L = o.L || (() => {})
   const out = await thaiDailyFromTargets({ targets: o.targets, anchors: o.anchors || [], targetCounts: o.targetCounts || null, framing: o.framing || null,
-    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0, concurrency: 3 })
+    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0, concurrency: 4 })
   let track = out && out.track
   if (!track) return out
   if (o.targetPlan) track.targetPlan = o.targetPlan
@@ -31315,8 +31315,8 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
       ' reason=' + e.fatalProvider.reason + ' — generation stopped (no retries)'); throw e } } }
   // v794 — the targets are written one after another on the phone (waveN = 1: exactly the loop as it was). A server run (15 minute limit) writes a WAVE of up to
   // genOpts.concurrency targets at once: the writer + checks of each target run together on the context as it stood when the wave began (the same 6 lines and
-  // topic), then the wave's results are taken IN TARGET ORDER through the unchanged per-target steps below. Waves start at multiples of 3, where the topic is
-  // reset anyway, so a wave of 3 is one topic block.
+  // topic), then the wave's results are taken IN TARGET ORDER through the unchanged per-target steps below. (Live logs, 10-11 Dec: one Haiku writer request takes
+  // 12-30 s and a target needs 1-3, so 30 targets one by one need 20+ minutes; the server asks for 4 at once, as the Japanese track does.)
   const _waveN = Math.max(1, Math.min(4, Math.floor(Number(genOpts && genOpts.concurrency)) || 1))
   for (let _w0 = 0; _w0 < genOrder.length; _w0 += _waveN) {
     // v649: Cancel / leaving the screen stops the loop (stopSignal used to be passed but never read)

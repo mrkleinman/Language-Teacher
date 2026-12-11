@@ -17201,7 +17201,7 @@ function CloudSyncCard() {
 async function thaiServerTrack(o) {
   const L = o.L || (() => {})
   const out = await thaiDailyFromTargets({ targets: o.targets, anchors: o.anchors || [], targetCounts: o.targetCounts || null, framing: o.framing || null,
-    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0 })
+    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0, concurrency: 3 })
   let track = out && out.track
   if (!track) return out
   if (o.targetPlan) track.targetPlan = o.targetPlan
@@ -20956,7 +20956,7 @@ async function thaiDailyFromTargets(o) {
     if (meta && meta.recallAccepted) return
     if (meta && meta.wordStatus) L('━━ ' + meta.wordStatus)
     else if (meta && meta.apiError) L(meta.apiError)
-  }, vocab, model, { cancelled: false }, sd, o.throttleMs != null ? { throttleMs: o.throttleMs } : undefined)
+  }, vocab, model, { cancelled: false }, sd, (o.throttleMs != null || o.concurrency != null) ? { throttleMs: o.throttleMs, concurrency: o.concurrency } : undefined)
   await phonP
   const _topicNew = Array.isArray(o.topicNewIds) ? new Set(o.topicNewIds) : null    // a Topic Track: "new" is the selector's role, not the word's status
   const _isNewKw = w => _topicNew ? _topicNew.has(w.id) : w.status === 'new'
@@ -31313,14 +31313,26 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
     // a deterministic provider failure on this FIRST request stops generation with the same report as a writer request (tests12 F5)
     if (e && e.fatalProvider) { _elog('⛔ SEMANTIC_PROVIDER_FAILED provider=' + e.fatalProvider.provider + ' http=' + e.fatalProvider.status +
       ' reason=' + e.fatalProvider.reason + ' — generation stopped (no retries)'); throw e } } }
-  for (let i = 0; i < genOrder.length; i++) {
+  // v794 — the targets are written one after another on the phone (waveN = 1: exactly the loop as it was). A server run (15 minute limit) writes a WAVE of up to
+  // genOpts.concurrency targets at once: the writer + checks of each target run together on the context as it stood when the wave began (the same 6 lines and
+  // topic), then the wave's results are taken IN TARGET ORDER through the unchanged per-target steps below. Waves start at multiples of 3, where the topic is
+  // reset anyway, so a wave of 3 is one topic block.
+  const _waveN = Math.max(1, Math.min(4, Math.floor(Number(genOpts && genOpts.concurrency)) || 1))
+  for (let _w0 = 0; _w0 < genOrder.length; _w0 += _waveN) {
     // v649: Cancel / leaving the screen stops the loop (stopSignal used to be passed but never read)
     if (stopSignal && stopSignal.cancelled) throw _cancelledError('Thai generation stopped')
-    const target = genOrder[i]
-    // progress denominator = generationTargetCount (was a hard-coded "/30")
-    onProgress && onProgress(allPairs.length, targets.length * 3, { wordStatus: '\u{1F4AC} ' + (i+1) + '/' + targets.length + ': ' + target.thai + ' [' + target.english + ']' }, null, null)
-    target._ledger = _thLedger; target._slotPlan = null; target._slotHistories = null
-    let lines = await generateWordLines(target, scene, charA, charB, prevLines, vocab, apiKey, GEN_MODEL, i, onProgress, runningTopic, usedSubjects)
+    const _waveIdx = []; for (let k = _w0; k < Math.min(genOrder.length, _w0 + _waveN); k++) _waveIdx.push(k)
+    const _snapPrev = _waveIdx.length > 1 ? prevLines.slice() : prevLines, _snapTopic = runningTopic
+    const _waveLines = await Promise.all(_waveIdx.map(async i => {
+      const target = genOrder[i]
+      // progress denominator = generationTargetCount (was a hard-coded "/30")
+      onProgress && onProgress(allPairs.length, targets.length * 3, { wordStatus: '\u{1F4AC} ' + (i+1) + '/' + targets.length + ': ' + target.thai + ' [' + target.english + ']' }, null, null)
+      target._ledger = _thLedger; target._slotPlan = null; target._slotHistories = null
+      return generateWordLines(target, scene, charA, charB, _snapPrev, vocab, apiKey, GEN_MODEL, i, onProgress, _snapTopic, usedSubjects)
+    }))
+    for (let _k = 0; _k < _waveIdx.length; _k++) {
+    const i = _waveIdx[_k], target = genOrder[i]
+    let lines = _waveLines[_k]
     // v672 §1 — a template fallback line is one more CANDIDATE attempt for its recall (a check of its own), PROVISIONAL until
     // the final audit (same contract as every pair) accepts it; a slot with no check left gets no fallback (UNRESOLVED)
     const _thFallbackLines = (fb, tag) => fb.slice(0, 3).map((p, si) => ({ speaker: si % 2 === 0 ? 'A' : 'B', thai: p.thai, phonetic: p.phonetic, english: p.english, prompt: p.prompt, _source: tag + target.thai }))
@@ -31423,6 +31435,7 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
     // Throttle to avoid rate limiting
     // the phone pauses 5 s between targets; a server run (15 minute limit, no shared rate allowance to protect) passes throttleMs: 0
     { const _thr = genOpts && genOpts.throttleMs != null ? Math.max(0, Number(genOpts.throttleMs) || 0) : 5000; if (_thr && i < targets.length - 1) await appSleep(_thr) }
+    }   // end of this wave's targets
   }
 
   // v723 — yes-and Daily: one short yes-and line between exchanges that meet with the same speaker (one model call; a failing bridge is dropped)

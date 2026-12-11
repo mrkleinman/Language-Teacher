@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v794"/>
+<meta name="app-version" content="v795"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v794';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v794').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v795';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v795').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -17237,7 +17237,7 @@ function CloudSyncCard() {
 async function thaiServerTrack(o) {
   const L = o.L || (() => {})
   const out = await thaiDailyFromTargets({ targets: o.targets, anchors: o.anchors || [], targetCounts: o.targetCounts || null, framing: o.framing || null,
-    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0, concurrency: 4 })
+    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0, concurrency: 5 })
   let track = out && out.track
   if (!track) return out
   if (o.targetPlan) track.targetPlan = o.targetPlan
@@ -21016,7 +21016,7 @@ async function thaiDailyFromTargets(o) {
   let shown = track, _finalTrack = track
   try {
     const qrCancel = { current: false }
-    const result = await runQualityCheckCore(track, apiKey, model, { onLog: L, onProgress: () => {}, cancelRef: qrCancel, vocab, deferMetadata: true })
+    const result = await runQualityCheckCore(track, apiKey, model, { onLog: L, onProgress: () => {}, cancelRef: qrCancel, vocab, deferMetadata: true, concurrency: o.concurrency })
     if (result) {
       _finalTrack = await finaliseThaiTrackAfterQc(track, result, { vocab, apiKey, model, onLog: L, cancelRef: qrCancel })
       const _ft = _finalTrack
@@ -31351,9 +31351,9 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
       ' reason=' + e.fatalProvider.reason + ' — generation stopped (no retries)'); throw e } } }
   // v794 — the targets are written one after another on the phone (waveN = 1: exactly the loop as it was). A server run (15 minute limit) writes a WAVE of up to
   // genOpts.concurrency targets at once: the writer + checks of each target run together on the context as it stood when the wave began (the same 6 lines and
-  // topic), then the wave's results are taken IN TARGET ORDER through the unchanged per-target steps below. (Live logs, 10-11 Dec: one Haiku writer request takes
-  // 12-30 s and a target needs 1-3, so 30 targets one by one need 20+ minutes; the server asks for 4 at once, as the Japanese track does.)
-  const _waveN = Math.max(1, Math.min(4, Math.floor(Number(genOpts && genOpts.concurrency)) || 1))
+  // topic), then the wave's results are taken IN TARGET ORDER through the unchanged per-target steps below. (Live logs, 10-11 Dec: one writer request to the optional model takes
+  // 12-30 s and a target needs 1-3, so 30 targets one by one need 20+ minutes; the server asks for 5 at once; the same number of requests run at once in the later checks.)
+  const _waveN = Math.max(1, Math.min(6, Math.floor(Number(genOpts && genOpts.concurrency)) || 1))
   for (let _w0 = 0; _w0 < genOrder.length; _w0 += _waveN) {
     // v649: Cancel / leaving the screen stops the loop (stopSignal used to be passed but never read)
     if (stopSignal && stopSignal.cancelled) throw _cancelledError('Thai generation stopped')
@@ -31476,7 +31476,7 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
 
   // v723 — yes-and Daily: one short yes-and line between exchanges that meet with the same speaker (one model call; a failing bridge is dropped)
   if (THAI_YESAND.daily && dailyV693On()) {
-    try { await thaiYesAndBridges(allPairs, vocab, { apiKey, model: GEN_MODEL, targets }, m0 => onProgress && onProgress(0, targets.length * 3, { apiError: m0 }, null, null)) }
+    try { await thaiYesAndBridges(allPairs, vocab, { apiKey, model: GEN_MODEL, targets, chunk: _waveN > 1 ? 7 : 0 }, m0 => onProgress && onProgress(0, targets.length * 3, { apiError: m0 }, null, null)) }
     catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e }
   }
   // ── Closing exchange ───────────────────────────────────────────────────────
@@ -31521,7 +31521,7 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
   }
   // v724 — cue / English accuracy pass (THAI_CUE_FIDELITY, off by default): English and cue are made to say exactly what the Thai says; the Thai is never edited
   if (THAI_CUE_FIDELITY.on && dailyV693On()) {
-    try { const _cf = await thaiCueFidelityPass(allPairs, { apiKey, model: GEN_MODEL }, m0 => onProgress && onProgress(0, targets.length * 3, { apiError: m0 }, null, null)); console.info('[cue-fidelity]', JSON.stringify(_cf)) }
+    try { const _cf = await thaiCueFidelityPass(allPairs, { apiKey, model: GEN_MODEL, concurrency: _waveN }, m0 => onProgress && onProgress(0, targets.length * 3, { apiError: m0 }, null, null)); console.info('[cue-fidelity]', JSON.stringify(_cf)) }
     catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e }
   }
   // v724 — a greeting / parting phrase is used only in its own two framing lines
@@ -45065,7 +45065,8 @@ async function thaiCueFidelityPass(pairs, o, log) {
   const all = (pairs || []).filter(p => p && p.thai && p.english && p.prompt && (p.speaker === 'A' || p.speaker === 'B'))
   out.asked = all.length; if (!all.length) return out
   const queue = []; for (let s0 = 0; s0 < all.length; s0 += THAI_CUE_FIDELITY.batch) queue.push(all.slice(s0, s0 + THAI_CUE_FIDELITY.batch))
-  while (queue.length) {
+  // v795: a server run (o.concurrency) sends several batches at once; each batch only touches its own lines
+  const _cfWorker = async () => { while (queue.length) {
     const part = queue.shift()
     let fixes = []
     try {
@@ -45091,7 +45092,8 @@ async function thaiCueFidelityPass(pairs, o, log) {
       if (bad) { out.refused++; continue }
       l.english = en; l.prompt = cue; l._cueFidelityFixed = true; out.fixed++
     }
-  }
+  } }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(6, Math.floor(Number(o.concurrency)) || 1)) }, () => _cfWorker()))
   return out
 }
 // 29 Oct (both blind reviewers of the 29 Oct track: bridges 6, 44, 65, 90 answered a "where?" with "ใช่ค่ะ", 57–58 answered a question with a question, 72 said "too" about something nobody
@@ -45149,6 +45151,14 @@ async function thaiYesAndBridges(pairs, vocab, o, log) {
   // 18 Nov: once ONE batch of this run has been cut off with thinking on, the other batches start with thinking off (they would be cut off the same way, 20 s each)
   let _cutOnce = false
   const ask = async (list, reasons) => {
+    // v795 (live log 11 Dec: all 28 gaps in ONE request to the optional model were cut off at 4500 output tokens, twice, 40 s for no bridge): a server run (o.chunk) asks for the gaps in small
+    // groups, all at once and without thinking (a bridge is one short sentence); a group that fails leaves its gaps to the next round
+    if (o.chunk && list.length > o.chunk) {
+      const parts = []; for (let k = 0; k < list.length; k += o.chunk) parts.push(list.slice(k, k + o.chunk))
+      THAI_YESAND._bridgeNoThink = true
+      try { const res = await Promise.all(parts.map(pt => ask0(pt, reasons).catch(e => { if (e && (e.fatalProvider || e.cancelled)) throw e; return [] }))); return [].concat(...res) }
+      finally { THAI_YESAND._bridgeNoThink = false }
+    }
     const noThinkFirst = _cutOnce
     try { if (noThinkFirst) THAI_YESAND._bridgeNoThink = true; return await ask0(list, reasons) }
     catch (e) { if (!/MAX_TOKENS/.test(String(e && e.message || e)) || noThinkFirst) throw e
@@ -52049,7 +52059,7 @@ function _qrSourceTarget(src) {
 }
 
 // ── Standalone QR core — used by both auto-run and manual QualityReview ───────
-async function runQualityCheckCore(track, apiKey, model, { onLog, onProgress, cancelRef, vocab, steps, deferMetadata } = {}) {
+async function runQualityCheckCore(track, apiKey, model, { onLog, onProgress, cancelRef, vocab, steps, deferMetadata, concurrency } = {}) {   // concurrency: a server run does that many requests at once in the checks
   // v651 §7 — the Thai QC pipeline refuses Japanese / Mandarin tracks and pairs before any request.
   { const lc = assertQcLanguage(track, 'th'); if (!lc.ok) throw pipelineInternalError(lc.code, lc.detail) }
   const cancelled = () => cancelRef && cancelRef.current
@@ -52103,7 +52113,7 @@ async function runQualityCheckCore(track, apiKey, model, { onLog, onProgress, ca
   if (run.promptMatch) {
   onLog?.('Checking prompt alignment…')
   if (cueClarityOn()) { const cc = cueClarityPass('th', allPairs, cueClarityCtx('th')); allPairs = cc.pairs; cueClarityLog(onLog, 'th', 'quality review', cc.stats) }
-  try { allPairs = await _qrBatchPromptCheck(allPairs, apiKey, model, onLog) }
+  try { allPairs = await _qrBatchPromptCheck(allPairs, apiKey, model, onLog, concurrency) }
   catch(e) { onLog?.('⚠️ Prompt check failed: ' + e.message) }
   if (cancelled()) return null
   const pmFails = allPairs.filter(p => p._pm && p._pm < 5)
@@ -52117,6 +52127,16 @@ async function runQualityCheckCore(track, apiKey, model, { onLog, onProgress, ca
   if (run.groupEval) {
   const groups = _qrGetAllGroups(track)
   onLog?.(`Evaluating ${groups.length} groups…`)
+  // v795 — a server run asks the group judge for several groups at once (the plain "judge this group" case only; rewrites still happen one by one, in order)
+  const _gjEntries = new Map()
+  if (Math.floor(Number(concurrency)) > 1) {
+    const _idxs = []
+    groups.forEach((g0, g1) => { if (!g0.indices.some(i => corruptIds.has(i)) && !g0.indices.some(i => bestAttemptIds.has(i)) && !g0.indices.map(i => allPairs[i]).some(p => p._pm && p._pm <= 3)) _idxs.push(g1) })
+    _idxs.forEach(g1 => { const en = {}; en.p = new Promise(res => { en.res = res }); _gjEntries.set(g1, en) })
+    let _gx = 0; const _gn = Math.max(1, Math.min(6, Math.floor(Number(concurrency)) || 1))
+    Promise.all(Array.from({ length: _gn }, async () => { for (;;) { const k = _gx++; if (k >= _idxs.length || cancelled()) return; const g1 = _idxs[k], en = _gjEntries.get(g1)
+      try { en.res(await _qrEvaluateGroup(groups[g1], allPairs, apiKey, model)) } catch (e) { en.res({ __err: e }) } } })).catch(() => {})
+  }
 
   for (let gi = 0; gi < groups.length; gi++) {
     if (cancelled()) break
@@ -52153,7 +52173,8 @@ async function runQualityCheckCore(track, apiKey, model, { onLog, onProgress, ca
         }
         counts.prompt_fix++
       } else {
-        verdict = await _qrEvaluateGroup(group, allPairs, apiKey, model)
+        verdict = _gjEntries.has(gi) ? await _gjEntries.get(gi).p : await _qrEvaluateGroup(group, allPairs, apiKey, model)
+        if (verdict && verdict.__err) throw verdict.__err
       }
       // v693: a Daily track forgives topic changes between targets. A verdict whose ONLY complaint is a topic jump / missing bridge (the
       // lines themselves natural and on-cue) is clean — v691 "bridged" ถอด by gluing an unrelated clause on: ถอดได้เลยครับ จานนั้นขนาดใหญ่มาก
@@ -53671,7 +53692,7 @@ async function _qrBatchNaturalnessCheck(pairs, apiKey, model, onLog) {
   return scored
 }
 
-async function _qrBatchPromptCheck(pairs, apiKey, model, onLog) {
+async function _qrBatchPromptCheck(pairs, apiKey, model, onLog, conc) {   // conc (server runs): that many batches at once
   // Only check pairs that have both a real prompt and Thai content
   const eligible = pairs.map((p, i) => ({ i, p })).filter(({ p }) =>
     p.prompt && p.prompt.length > 8 && p.thai && p.english &&
@@ -53685,7 +53706,8 @@ async function _qrBatchPromptCheck(pairs, apiKey, model, onLog) {
   const BATCH = 12
   const scored = new Map()
 
-  for (let b = 0; b < eligible.length; b += BATCH) {
+  const _batchStarts = []; for (let b = 0; b < eligible.length; b += BATCH) _batchStarts.push(b)
+  const _doBatch = async (b) => {
     const chunk = eligible.slice(b, b + BATCH)
     const batchNum = Math.floor(b/BATCH)+1
     const totalBatches = Math.ceil(eligible.length/BATCH)
@@ -53705,6 +53727,7 @@ async function _qrBatchPromptCheck(pairs, apiKey, model, onLog) {
       })
     } catch(e) { /* skip batch on parse fail */ }
   }
+  { let _nx = 0; const _n = Math.max(1, Math.min(6, Math.floor(Number(conc)) || 1)); await Promise.all(Array.from({ length: _n }, async () => { for (;;) { const k = _nx++; if (k >= _batchStarts.length) return; await _doBatch(_batchStarts[k]) } })) }
 
   return pairs.map((p, i) => {
     const sc = scored.get(i)

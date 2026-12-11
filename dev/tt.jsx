@@ -17408,7 +17408,7 @@ function ServerJobsButton() {
           <b style={{ fontSize: 13 }}>☁️ Tracks on the server</b>
           <button onClick={() => { dismiss(); setOpen(false) }} style={{ background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '2px 10px', fontSize: 11 }}>Close</button>
         </div>
-        {!running.length && !fresh.length && !recent.length && <div style={{ color: '#94a3b8', padding: '6px 0' }}>Nothing is being written right now. Use “☁️ Write it on the server” on a scene preview to start a track; you can leave the app while it writes.</div>}
+        {!running.length && !fresh.length && !recent.length && <div style={{ color: '#94a3b8', padding: '6px 0' }}>Nothing is being written right now. Use “Generate Track” on a scene preview to start a track; it is written on the server, so you can leave the app while it writes.</div>}
         {running.map(x => { const p = sjobProgress(x, now); return (
           <div key={x.id} style={row}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}><b>{name(x)}</b><span style={{ color: '#7dd3fc', flex: 1, textAlign: 'right' }}>{p.pct}% · {p.eta}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button></div>
@@ -17437,7 +17437,7 @@ function ServerGenerateButton({ lang, mode, label, apiKey, buildPayload, onStart
   return (
     <div>
       <button onClick={go} disabled={busy} style={{ width: '100%', padding: '13px', borderRadius: 10, border: '1px solid #38bdf8', background: 'rgba(56,189,248,0.10)', color: '#7dd3fc', fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'Sarabun,sans-serif' }}>
-        {busy ? 'Sending…' : '☁️ Write it on the server (you can leave the app)'}
+        {busy ? 'Sending…' : 'Generate Track'}
       </button>
       {msg && <p style={{ fontSize: 12, marginTop: 6, color: msg.startsWith('❌') ? '#ef4444' : '#10b981' }}>{msg}</p>}
     </div>
@@ -48572,10 +48572,11 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
               return <GenTargetPreview targets={_wd} availableCount={_avail} textOf={w => w.thai} subOf={w => w.phonetic}
                 basics={_ph.map(w => ({ id:w.id, text:w.thai, sub:w.phonetic, english:w.english, role:_role(w) }))} />
             })()}
+            {!(cloudEnabled() && (mode === 'daily' || mode === 'revision') && !resumeDraft && !(customTargets && customTargets.length && mode !== 'revision')) && (   // v793: with the server button showing ("Generate Track"), the on-phone button is hidden
             <Btn onClick={() => { setGenLog([]); setPairsDone(0); setBrickSources({}); setBrickChecks({}); setBrickHist({}); setSessionTargets(null); setSessionAnchors(null); setPhase('starting') }}
               style={{ width:'100%', justifyContent:'center', fontSize:15, padding:'14px' }}>
               ▶ {mode === 'daily' && thUseGen2 ? 'Generate with the NEW generator (test)' : 'Generate Track from this Scene'}
-            </Btn>
+            </Btn>)}
             {mode === 'daily' && !resumeDraft && <Gen2Switch settingKey={TH_GEN2_SETTING_KEY} onChange={setThUseGen2} />}
             {(mode === 'daily' || mode === 'revision') && !resumeDraft && !(customTargets && customTargets.length && mode !== 'revision') && (
               <ServerGenerateButton lang="th" mode={mode} label={'Thai ' + (mode === 'revision' ? 'Revision' : 'Daily') + ' · ' + activeTargets.length + ' words'} apiKey={apiKey} onStarted={onBack}
@@ -59560,7 +59561,8 @@ function MandarinGenerator({ vocab, targets, selection, cred, trackMode, tracks,
           {[..._fr.open, ..._fr.close].map(_line)}
         </div>
         <GenTargetPreview targets={targets} availableCount={_inv.allContent.length} textOf={w => w.chinese} subOf={w => w.pinyin} basics={_basics} />
-        <Btn onClick={() => startGeneration(null)} style={{ width:'100%', justifyContent:'center', fontSize:15, padding:'14px' }}>{'\u25B6'} Generate Track from this Scene</Btn>
+        {!(cloudEnabled() && (trackMode === 'daily' || trackMode === 'revision' || trackMode === 'srs')) && (   // v793: with the server button showing ("Generate Track"), the on-phone button is hidden
+        <Btn onClick={() => startGeneration(null)} style={{ width:'100%', justifyContent:'center', fontSize:15, padding:'14px' }}>{'\u25B6'} Generate Track from this Scene</Btn>)}
         {(trackMode === 'daily' || trackMode === 'revision' || trackMode === 'srs') && (
           <ServerGenerateButton lang="zh" mode={trackMode === 'daily' ? 'daily' : 'revision'} label={'Mandarin ' + (trackMode === 'daily' ? 'Daily' : 'Revision') + ' · ' + (targets || []).length + ' words'} apiKey={apiKey}
             onStarted={() => (onServerStarted ? onServerStarted() : onBack())}
@@ -61174,9 +61176,10 @@ function JapaneseGenerator({ vocab, targets, selection, register: registerProp, 
             )}
           </div>
           <TargetHeader />
+          {!(cloudEnabled() && (trackMode === 'daily' || trackMode === 'revision')) && (   // v793: with the server button showing ("Generate Track"), the on-phone button is hidden
           <Btn onClick={runGeneration} style={{ width:'100%', justifyContent:'center', fontSize:15, padding:'14px' }}>
             {'\u25B6'} {useGen2 ? 'Generate with the NEW generator (test)' : 'Generate Track from this Scene'}
-          </Btn>
+          </Btn>)}
           {(trackMode === 'daily' || trackMode === 'revision') && (
             <ServerGenerateButton lang="ja" mode={trackMode} label={'Japanese ' + (trackMode === 'revision' ? 'Revision' : 'Daily') + ' · ' + (targets || []).length + ' words'} apiKey={apiKey}
               onStarted={() => (onServerStarted ? onServerStarted() : onBack())}

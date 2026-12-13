@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v796"/>
+<meta name="app-version" content="v797"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v796';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v796').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v797';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v797').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -17234,13 +17234,54 @@ function CloudSyncCard() {
 
 // server side: the Thai Daily / Revision track from the screen's frozen targets and approved scene, then what the screen does at the save boundary
 // (stampTrackMode and the closed-vocabulary gate; a gate repair re-finalises). o = the job payload + { vocab, apiKey, model, L }
+// v797 — the Thai server run's clock (null on the phone). The server engine runs one job at a time, so one module-level record is safe there.
+// Live v796 log (13 Dec): the first stages now end by 7:45, but the FINAL stage (line re-check 8:45–10:38, quota refills one by one 10:39–13:29,
+// coherence, pronunciation) had no budget and ran past 15 minutes. Every optional final step now checks finalAt, and a run still going at
+// hardAt saves the newest checkpoint of its track instead of being stopped with nothing.
+let TH_SERVER_RUN = null
+const TH_SERVER_BUDGET = { qcMin: 11, finalMin: 12, hardMin: 13.5 }
+function thServerLeft(key) { const r = TH_SERVER_RUN; return r && r[key] ? r[key] - Date.now() : Infinity }
+function thServerConc() { return TH_SERVER_RUN && TH_SERVER_RUN.concurrency > 1 ? TH_SERVER_RUN.concurrency : 1 }
+function thServerCheckpoint(track, stage) { if (TH_SERVER_RUN && track && Array.isArray(track.pairs) && track.pairs.length) TH_SERVER_RUN.checkpoint = { track, stage } }
+// a bounded pool: fn(item, index) for every item, at most n at once; results in item order
+async function thPool(items, n, fn) {
+  const out = new Array(items.length); let next = 0
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(n, items.length)) }, async () => { for (;;) { const k = next++; if (k >= items.length) return; out[k] = await fn(items[k], k) } }))
+  return out
+}
 async function thaiServerTrack(o) {
   const L = o.L || (() => {})
+  const t0 = Date.now(), B = o.budget || TH_SERVER_BUDGET
+  TH_SERVER_RUN = { concurrency: 5, qcAt: t0 + B.qcMin * 60000, finalAt: t0 + B.finalMin * 60000, hardAt: t0 + B.hardMin * 60000, checkpoint: null }
+  const run = TH_SERVER_RUN
+  let timer = null
+  const backstop = new Promise(res => { timer = setTimeout(() => res({ __backstop: true }), Math.max(0, run.hardAt - Date.now())) })
+  const work = thaiServerTrackRun(o, L, run)
+  work.catch(() => {})
+  try {
+    const r = await Promise.race([work, backstop])
+    if (!r || !r.__backstop) return r
+    const cp = run.checkpoint
+    if (!cp) { L('⏱ TIME_BUDGET: the run is near the 15 minute limit and no track was ready to save'); return { stop: 'time limit before any track was ready' } }
+    L('⏱ TIME_BUDGET: the run is near the 15 minute limit — saving the track as it stood after ' + cp.stage + ' (the remaining final checks did not run; it is marked not final)')
+    run.late = true
+    // a copy taken NOW: the unfinished work keeps running until the platform stops it and must not change what is saved
+    let track = { ...JSON.parse(JSON.stringify(cp.track, (k, v) => (k === '_trackTargets' ? undefined : v))), finalTrack: false, serverTimeSaved: cp.stage }
+    if (o.targetPlan) track.targetPlan = o.targetPlan
+    track = stampTrackMode(track, o.mode === 'revision' ? 'revision' : 'daily', []) || track
+    return { track }
+  } finally {
+    clearTimeout(timer)
+    // after a last-resort save the unfinished work skips every optional step that is left; after a normal finish the phone path is restored
+    if (run.late) { run.qcAt = run.finalAt = 1 } else if (TH_SERVER_RUN === run) TH_SERVER_RUN = null
+  }
+}
+async function thaiServerTrackRun(o, L, run) {
   const out = await thaiDailyFromTargets({ targets: o.targets, anchors: o.anchors || [], targetCounts: o.targetCounts || null, framing: o.framing || null,
     scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0, concurrency: 5,
     // v796 — the server stops a run at 15 minutes and the whole track is lost (live v795 log, 13 Dec: it was still judging groups at 14:08). The optional
     // later steps (bridges, cue pass, prompt check, group judging) are skipped once this budget is spent, so the track is always finished and saved.
-    deadline: Date.now() + 12 * 60 * 1000 })
+    deadline: run.qcAt })
   let track = out && out.track
   if (!track) return out
   if (o.targetPlan) track.targetPlan = o.targetPlan
@@ -21017,6 +21058,7 @@ async function thaiDailyFromTargets(o) {
   track.selectedNewTargetIds = track.trackContext.selectedNewTargetIds.slice()
   aiSetTrackId(track.createdAt)
   let shown = track, _finalTrack = track
+  thServerCheckpoint(track, 'writing')      // v797 — the server's last-resort save (no-op on the phone)
   try {
     const qrCancel = { current: false }
     const result = await runQualityCheckCore(track, apiKey, model, { onLog: L, onProgress: () => {}, cancelRef: qrCancel, vocab, deferMetadata: true, concurrency: o.concurrency, deadline: o.deadline || null })
@@ -34230,6 +34272,7 @@ async function enforceTrackPairQuota(track, adapter, ctx) {
     return late.length
   }
   const _rounds = c.quotaRounds || TRACK_CONTRACT.QUOTA_ROUNDS
+  let _timeLogged = false
   for (let round = 1; round <= _rounds; round++) {
     if (c.cancelled && c.cancelled()) break
     if (round > 1 && oct13On()) dropInvalidNow('(found invalid after round ' + (round - 1) + ')')
@@ -34237,8 +34280,10 @@ async function enforceTrackPairQuota(track, adapter, ctx) {
     const todo = rep.rows.filter(r => r.deficit > 0 && !r.unresolvedAtSelection && !((history.get(r.targetId) || {}).escalated))
     if (!todo.length) break
     log && log('♻️ QUOTA RECOVERY round ' + round + ': ' + todo.length + ' TARGET WORD(S) below 3 valid TARGET PAIRS · deficit ' + todo.reduce((n, r) => n + r.deficit, 0) + ' · TARGET PAIRS ' + rep.quotaMet + '/' + rep.required)
-    for (const r of todo) {
-      if (c.cancelled && c.cancelled()) break
+    // v797 — the work for ONE target is split in three: prepare (checks, slots), the paid recovery request, and apply (insert in the track).
+    // A Thai server run asks for several targets at once (live v796: 13 refills one after another took 2 min 50 s) and stops starting
+    // new ones once its final budget is spent; the phone runs them one by one, exactly as before.
+    const _prepare = r => {
       const kw = kws.find(k => k.wordId === r.targetId)
       const h = history.get(r.targetId) || { attempts: [], accepted: 0 }
       history.set(r.targetId, h)
@@ -34257,7 +34302,7 @@ async function enforceTrackPairQuota(track, adapter, ctx) {
         log && log('  ⛔ ' + tiKind + ' ' + r.target + ': ' + (ti[tiKind]) + ' corroborating QC verdict(s) blame the target itself — recovery stopped, RECOVERY_CALLS_AVOIDED+=' + avoided +
           ' (evidence stored for the next preflight)' + (ti.notes[0] ? ' — ' + ti.notes[0] : ''))
         todo.length && (r._escalated = true)
-        continue
+        return null
       }
       const strategyBefore = st.strategyIndex
       // v672 §1 — a recall that has used all 11 checks gets no further attempt: it is UNRESOLVED (the track stays NOT_READY)
@@ -34278,14 +34323,20 @@ async function enforceTrackPairQuota(track, adapter, ctx) {
           h.escalated = h.escalated || JA_STUDY_READY_STATE
           log && log('  ⛔ ' + JA_STUDY_READY_STATE + ' ' + r.target + ' recall ' + _ls.join('+') + ': left out by the learner — no recovery request (the track stays NOT_READY)')
         }
-        continue
+        return null
       }
-      let res = null
-      try { res = await adapter.recoverTargetPairs(kw, r.deficit, { ...c, track: { ...track, pairs }, existing: pairs, round, recoveryState: st, ledger: L, recallSlots: _open }) }
+      return { kw, h, st, strategyBefore, _open }
+    }
+    const _recover = async (r, P, base) => {
+      const { kw, h, st, _open } = P
+      try { return await adapter.recoverTargetPairs(kw, r.deficit, { ...c, track: { ...track, pairs: base }, existing: base, round, recoveryState: st, ledger: L, recallSlots: _open }) }
       catch (e) {
         if (e && (e.fatalProvider || e.cancelled)) { h.attempts.push({ round, need: r.deficit, accepted: 0, reasons: [String(e.message || e)] }); throw e }
-        res = { accepted: [], reasons: ['recovery error: ' + (e && e.message || e)] }
+        return { accepted: [], reasons: ['recovery error: ' + (e && e.message || e)] }
       }
+    }
+    const _apply = (r, P, res) => {
+      const { kw, h, st, strategyBefore } = P
       const acc = (res && res.accepted || []).slice(0, r.deficit).map(p => p && p.recallIndex != null && L.count(r.targetId, p.recallIndex) ? L.stamp(p, r.targetId, p.recallIndex) : p).map((p, k) => stampPairIdentity({ ...p, sourceStage: 'quota-recovery', _quotaRound: round,
           language: adapter.lang, isTargetPair: true, targetSurface: p.targetSurface || adapter.surfaceOf(kw), generationRunId: p.generationRunId || AI_CTX.runId || null },
         { trackId: listeningTrackId(track), lang: adapter.lang, adapter, index: 'r' + round + '-' + r.targetId + '-' + k, surfaceOf: () => r.target }))
@@ -34308,6 +34359,23 @@ async function enforceTrackPairQuota(track, adapter, ctx) {
       if (st.strategyIndex > strategyBefore) st.strategyChanges.slice(-(st.strategyIndex - strategyBefore)).forEach(ch =>
         log && log('  🔀 RECOVERY_STRATEGY_CHANGE ' + r.target + ' → ' + ch.to + ' (' + (RECOVERY_STRATEGIES[ch.to] || '').split(':')[0] + ') because ' + ch.why))
     }
+    const _outOfTime = () => { if (thServerLeft('finalAt') > 0) return false
+      if (!_timeLogged) { _timeLogged = true; log && log('  ⏱ TIME_BUDGET: quota recovery stopped (the server run is near its 15 minute limit) — ' + todo.length + ' target word(s) still short keep the lines they have') }
+      return true }
+    if (thServerConc() > 1 && !(c.cancelled && c.cancelled())) {
+      const items = []
+      for (const r of todo) { if (_outOfTime()) break; const P = _prepare(r); if (P) items.push({ r, P }) }
+      const base = pairs.slice()
+      const results = await thPool(items, thServerConc(), it => _outOfTime() ? null : _recover(it.r, it.P, base))
+      items.forEach((it, k) => { if (results[k]) _apply(it.r, it.P, results[k]) })      // null: not asked (out of time; the TIME_BUDGET line says so once)
+    } else for (const r of todo) {
+      if (c.cancelled && c.cancelled()) break
+      if (_outOfTime()) break
+      const P = _prepare(r)
+      if (!P) continue
+      _apply(r, P, await _recover(r, P, pairs))
+    }
+    if (_timeLogged) break
   }
   if (oct13On()) dropInvalidNow('(still invalid after the last recovery round — never kept in the final track)')
   // v700 — TARGET SUBSTITUTION (Thai): a REVISION target that still cannot get three natural recalls after its bounded recovery (the
@@ -34323,10 +34391,12 @@ async function enforceTrackPairQuota(track, adapter, ctx) {
     const stuck = _rp.rows.filter(r => r.deficit > 0 && !r.unresolvedAtSelection && !_newIds.has(r.targetId)).slice(0, TH_SUBSTITUTION_MAX_TARGETS)
     for (const r of stuck) {
       if (c.cancelled && c.cancelled()) break
+      if (thServerLeft('finalAt') <= 0) { log && log('  ⏱ TIME_BUDGET: target substitution skipped (the server run is near its 15 minute limit)'); break }
       const why = (history.get(r.targetId) || {}).escalated || 'QUOTA_RECOVERY_EXHAUSTED'
       const cands = thaiSubstitutionCandidates(track, c.vocab, kws).slice(0, TH_SUBSTITUTION_CANDIDATES)
       log && log('  🔁 TARGET_SUBSTITUTION ' + r.target + ' (' + r.targetId + ') ' + r.valid + '/3 — ' + why + ' · a revision word: trying ' + (cands.length ? cands.map(w => w.thai).join(', ') : 'nothing (no eligible due revision word)') + ' from the revision queue')
       for (const w of cands) {
+        if (thServerLeft('finalAt') <= 0) break
         const nkw = { wordId: w.id, thai: w.thai, english: w.english }
         const without = pairs.filter(p => !(p && classifyTrackPair(p) === 'TARGET' && p.targetId === r.targetId))
         const kwsT = (track.keywords || kws).map(k => k.wordId === r.targetId ? { ...k, wordId: w.id, thai: w.thai, english: w.english, phonetic: thaiCanonicalPhoneticOf(w.thai) || w.phonetic || '', isNew: false, isUnseen: false } : k)
@@ -35164,9 +35234,15 @@ async function finaliseMainTrack(track, adapter, ctx) {
       if (sc.length) { const bad = new Map(sc.map(x => [x.pair, x.reason])); t = { ...t, pairs: t.pairs.map(p => bad.has(p) ? { ...p, _qcInvalid: bad.get(p) } : p) }
         log && log('  🧭 JA_STATE_CONTRADICTION ' + sc.length + ' line(s) contradict the conversation so far — their slots go to quota recovery: ' + sc.map(x => '"' + x.pair.japanese + '" (' + x.reason + ')').join(' | ').slice(0, 400)) } }
     c.track = t }
+  if (adapter.lang === 'th') thServerCheckpoint(t, 'the quality check')
   const q = await enforceTrackPairQuota(t, adapter, c)
   t = { ...t, pairs: q.pairs }
   if (q.substitutions && q.substitutions.length) { t = applyThaiTargetSubstitutions(t, q.substitutions); c.track = t }
+  if (adapter.lang === 'th') thServerCheckpoint(t, 'quota recovery')
+  // v797 — a Thai server run out of its final budget skips the optional paid final steps (coherence judge and its repairs, scene critic,
+  // polish fix passes, extra quota rounds); the free text passes, pronunciation and the final invariants always run
+  const _thLate = () => adapter.lang === 'th' && thServerLeft('finalAt') <= 0
+  const _lateLog = what => log && log('  ⏱ TIME_BUDGET: ' + what + ' skipped (the server run is near its 15 minute limit)')
   // v665 — ONE learner level: the belt contract + the learner-authorised inventory (same as Listening)
   const _cc = getLearnerComplexityContract({ lang: adapter.lang, vocab: c.vocab })
   log && log('📏 ' + complexityContractLog(_cc))
@@ -35180,7 +35256,8 @@ async function finaliseMainTrack(track, adapter, ctx) {
   // v654 §10/§11 — Main coherence is judged (and failing scenes repaired) BEFORE pronunciation, so
   // repaired lines get the same final metadata as every other pair
   let _coh = null, _cohRepair = null
-  try {
+  if (_thLate()) { _lateLog('the scene coherence check'); _coh = { state: 'SKIPPED', offline: true, reason: 'TIME_BUDGET' } }
+  else try {
     _coh = await mainTrackCoherenceAudit(t, adapter, c)
     // v657 §18 — a failing scene whose TARGET CLUSTER is invalid is re-clustered first (no sentence rewrite)
     if (_coh.state === 'VERIFIED' && !_coh.passed) {
@@ -35241,7 +35318,7 @@ async function finaliseMainTrack(track, adapter, ctx) {
   if (dailyV693On() && adapter.lang === 'th') { try { t = { ...t, pairs: thaiOrderExchanges(t.pairs, log) } } catch (e) {} }
   // v708 (owner review of v707: "make scene polishing conservative — intervene only on demonstrated errors") — the open-ended pass that
   // rewrote any line of a scene is off; the polish now runs only in FIX mode, on lines a critic or the final judge refused
-  if (dailyV693On() && adapter.lang === 'th' && THAI_OPEN_SCENE_POLISH) { try { const sp = await thaiScenePolish(t, c, log); t = { ...t, pairs: sp.pairs, scenePolish: { calls: sp.calls, changed: sp.changed, refused: (sp.rejected || []).length } }
+  if (dailyV693On() && adapter.lang === 'th' && THAI_OPEN_SCENE_POLISH && !_thLate()) { try { const sp = await thaiScenePolish(t, c, log); t = { ...t, pairs: sp.pairs, scenePolish: { calls: sp.calls, changed: sp.changed, refused: (sp.rejected || []).length } }
     // v704 (relay run 8: NOT_READY on "MAIN_TRACK_COHERENCE=FAIL S2=2" — a verdict on the text BEFORE the polish rewrote 17 lines) — when
     // the coherence verdict failed and the polish changed lines, coherence is judged once more on the polished text (one request)
     if (sp.changed && _coh && _coh.state === 'VERIFIED' && !_coh.passed) {
@@ -35260,7 +35337,8 @@ async function finaliseMainTrack(track, adapter, ctx) {
     try {
       // v707 — the scene critic names contradictions / wrong speakers / non-answers / repeats; they are fixed in context first
       const _crit = [], _preCritic = t.pairs
-      for (let round = 1; round <= THAI_SCENE_CRITIC_ROUNDS; round++) {
+      if (_thLate()) _lateLog('the scene critic')
+      for (let round = 1; round <= THAI_SCENE_CRITIC_ROUNDS && !_thLate(); round++) {
         try { const cr = await thaiSceneCritic(t, c, log); if (!cr || !cr.named.length) { _crit.push({ round, named: 0, changed: 0, calls: cr ? cr.calls : 0 }); break }
           const fx = await thaiScenePolish(t, { ...c, polishFix: cr.fix }, log); if (fx.changed) { t = { ...t, pairs: fx.pairs }; c.track = t }
           _crit.push({ round, named: cr.named.length, changed: fx.changed, calls: cr.calls + fx.calls }); if (!fx.changed) break
@@ -35277,7 +35355,7 @@ async function finaliseMainTrack(track, adapter, ctx) {
       // their neighbours — the in-context judge refused those again) — up to THREE fix passes, each on what is still refused
       // v708 — two passes (was three); a line that PASSED before a fix and fails after it is put back as it was (owner: "never replace a
       // valid sentence with a more elaborate but less natural one")
-      for (let pass = 1; pass <= THAI_POLISH_FIX_PASSES && s1.report.invalid.length && THAI_SCENE_POLISH_ACTIVE; pass++) {
+      for (let pass = 1; pass <= THAI_POLISH_FIX_PASSES && s1.report.invalid.length && THAI_SCENE_POLISH_ACTIVE && !_thLate(); pass++) {
         let stop = true
         try { const fix = new Map(); s1.report.invalid.forEach(x => { if (x.pairId) fix.set(x.pairId, x.reason); if (x.thai) fix.set(x.thai, x.reason) })
           const fx = await thaiScenePolish(t, { ...c, polishFix: fix }, log)
@@ -35336,6 +35414,7 @@ async function finaliseMainTrack(track, adapter, ctx) {
   log && log('  🧊 FINAL_LINE_TEXT frozen: ' + _frozen.size + ' line(s) · fingerprint ' + trackPairsFingerprint(t.pairs))
   // pronunciation / segmentation / gloss run LAST, over every pair including recovered ones
   let meta = { pairs: t.pairs, alignmentIssues: [], stats: {} }
+  if (adapter.lang === 'th') thServerCheckpoint(t, 'the final line checks')
   try { meta = await adapter.finaliseMetadata(t.pairs, { ...c, track: t }) }
   catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e; log && log('  ⚠️ final metadata stage failed: ' + (e && e.message || e)); meta.alignmentIssues = [{ pairId: '-', problems: ['metadata stage failed: ' + (e && e.message || e)] }] }
   t = { ...t, pairs: meta.pairs }
@@ -52444,7 +52523,10 @@ async function _judgeWithBoundedRetry(items, judge, label, onLog) {
     for (let b = 0; b < missing.length; b += next) await run(missing.slice(b, b + next), level + 1)
   }
   const all = items.map((_, i) => i), first = SEMANTIC_BATCH_SIZES[0]
-  for (let b = 0; b < all.length; b += first) await run(all.slice(b, b + first), 0)
+  const _batches = []; for (let b = 0; b < all.length; b += first) _batches.push(all.slice(b, b + first))
+  // v797 — a Thai server run judges its batches several at once (live v796: the main line re-check took 1 min 44 s one batch after another)
+  if (thServerConc() > 1) await thPool(_batches, thServerConc(), bt => run(bt, 0))
+  else for (const bt of _batches) await run(bt, 0)
   return { verdicts, failed, trace }
 }
 // v665 §34 — "natural" does NOT mean "complex": shared by every naturalness judge (Main Thai, Listening TH/JA/ZH)

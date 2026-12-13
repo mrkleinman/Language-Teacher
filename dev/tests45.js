@@ -358,7 +358,7 @@ const tryAsync = async f => { try { return { v: await f() } } catch (e) { return
     T('X1', 'no Anthropic key in any client file (tt.jsx, compiled app, production index.html) and the browser never calls api.anthropic.com directly', !leaks.length && !direct.length && clientFiles.length >= 2, { leaks, direct })
     const px = fs.readFileSync(PROXY, 'utf8')
     T('X2', 'the key is read only on the server (Netlify environment variable), never returned: the reply carries only id / model / content / stop reason / usage',
-      /getEnv\("ANTHROPIC_API_KEY"\)/.test(px) && /Netlify\.env\.get\(k\)/.test(px) && !/apiKey[^\n]*reply\(/.test(px) && !/Access-Control-Allow-Origin/.test(px))
+      /getEnv\("ANTHROPIC_API_KEY"\)/.test(px) && /Netlify\.env\.get\(k\)/.test(px) && !/apiKey[^\n]*reply\(/.test(px) && (!/Access-Control-Allow-Origin/.test(px) || /LT_ALLOWED_ORIGINS/.test(px)))   // CORS only for the allowed app origins (PR 6)
     const c = app({ haiku: true }); const run = c.aiBeginRun('daily-track')
     await ask(c, { stage: 'A_generation' }); await ask(c, { stage: 'Z_key_test', prompt: 'hi', maxTokens: 5 })
     const logs = JSON.stringify(rows(c, run)) + c.aiUsageSummaryLines(c.aiUsageSummary(run)).join('\n') + JSON.stringify(c.__logs)
@@ -379,7 +379,7 @@ const tryAsync = async f => { try { return { v: await f() } } catch (e) { return
   {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lt-proxy-'))
     const modFile = path.join(tmp, 'anthropic.mjs')
-    fs.writeFileSync(modFile, fs.readFileSync(PROXY, 'utf8').replace(/^import Anthropic from "npm:@anthropic-ai\/sdk@[\d.]+";$/m, 'const Anthropic = null; const Netlify = null;'))
+    fs.writeFileSync(modFile, fs.readFileSync(PROXY, 'utf8').replace(/^import Anthropic from "(?:npm:)?@anthropic-ai\/sdk(?:@[\d.]+)?";.*$/m, 'const Anthropic = null; const Netlify = null;'))
     const mod = await import('file://' + modFile)
     const P = mod.buildParams
     const p1 = P({ model: HAIKU, max_tokens: 99999, temperature: 1, top_p: 0.5, top_k: 3, tools: [{}], stream: true, thinking: { type: 'enabled', budget_tokens: 9000 }, messages: [{ role: 'user', content: 'hi' }], output_config: { effort: 'max' } })

@@ -17214,13 +17214,15 @@ async function thPool(items, n, fn) {
   return out
 }
 async function thaiServerTrack(o) {
-  const L = o.L || (() => {})
+  const Q = thServerQualityTally()
+  const L = m => { Q.add(m); (o.L || (() => {}))(m) }
   const t0 = Date.now(), B = o.budget || TH_SERVER_BUDGET
-  TH_SERVER_RUN = { concurrency: 5, qcAt: t0 + B.qcMin * 60000, finalAt: t0 + B.finalMin * 60000, hardAt: t0 + B.hardMin * 60000, checkpoint: null }
+  TH_SERVER_RUN = { concurrency: 5, qcAt: t0 + B.qcMin * 60000, finalAt: t0 + B.finalMin * 60000, hardAt: t0 + B.hardMin * 60000, checkpoint: null, cheapWriter: !!o.cheapWriter }
+  if (o.cheapWriter) L('✍️ Cheaper writing: the writing steps answer without thinking')
   const run = TH_SERVER_RUN
   let timer = null
   const backstop = new Promise(res => { timer = setTimeout(() => res({ __backstop: true }), Math.max(0, run.hardAt - Date.now())) })
-  const work = thaiServerTrackRun(o, L, run)
+  const work = thaiServerTrackRun(o, L, run, Q)
   work.catch(() => {})
   try {
     const r = await Promise.race([work, backstop])
@@ -17231,8 +17233,8 @@ async function thaiServerTrack(o) {
     run.late = true
     // a copy taken NOW: the unfinished work keeps running until the platform stops it and must not change what is saved
     let track = { ...JSON.parse(JSON.stringify(cp.track, (k, v) => (k === '_trackTargets' ? undefined : v))), finalTrack: false, serverTimeSaved: cp.stage }
-    if (o.targetPlan) track.targetPlan = o.targetPlan
-    track = stampTrackMode(track, o.mode === 'revision' ? 'revision' : 'daily', []) || track
+    track = thServerStamp(track, o)
+    thServerCostLog(L); Q.log(L)
     return { track }
   } finally {
     clearTimeout(timer)
@@ -17240,7 +17242,7 @@ async function thaiServerTrack(o) {
     if (run.late) { run.qcAt = run.finalAt = 1 } else if (TH_SERVER_RUN === run) TH_SERVER_RUN = null
   }
 }
-async function thaiServerTrackRun(o, L, run) {
+async function thaiServerTrackRun(o, L, run, Q) {
   const out = await thaiDailyFromTargets({ targets: o.targets, anchors: o.anchors || [], targetCounts: o.targetCounts || null, framing: o.framing || null,
     scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0, concurrency: 5,
     // v796 — the server stops a run at 15 minutes and the whole track is lost (live v795 log, 13 Dec: it was still judging groups at 14:08). The optional
@@ -17248,13 +17250,7 @@ async function thaiServerTrackRun(o, L, run) {
     deadline: run.qcAt })
   let track = out && out.track
   if (!track) return out
-  if (o.targetPlan) track.targetPlan = o.targetPlan
-  track = stampTrackMode(track, o.mode === 'revision' ? 'revision' : 'daily', []) || track
-  if (o.topic && o.topic.id) {   // the same topic provenance the Thai screen adds on the phone
-    Object.assign(track, { trackType: 'daily', selectionMode: 'topic', topicId: o.topic.id, topicTitle: o.topic.title, topicsVersion: TOPICS_VERSION, qcVersion: QC_VERSION,
-      selectedRevisionTargetIds: (track.selectedTargetIds || []).filter(id => !(track.selectedNewTargetIds || []).includes(id)), topicSkipped: o.topic.topicSkipped || [] })
-    track.trackContext = { ...track.trackContext, selectionMode: 'topic', topicId: o.topic.id }
-  }
+  track = thServerStamp(track, o)
   try {
     const _t = thaiTargetsFromTrack(track, o.vocab)
     const _cv = enforceThaiClosedVocabulary(track.pairs || [], buildThaiTrackVocabContext(o.vocab, _t.list, sceneEntitiesOf(track)),
@@ -17266,7 +17262,64 @@ async function thaiServerTrackRun(o, L, run) {
       Object.assign(track, { ...finalTrackIdentityFields(_re), pairs: _re.pairs, integrity: _re.integrity, finalTrack: _re.finalTrack })
     }
   } catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e; L('⚠️ save gate: ' + (e && e.message)) }
+  if (!run.late) { thServerCostLog(L); if (Q) Q.log(L) }
   return { ...out, track }
+}
+// v799 — what the Thai screen adds to a track at save, applied to EVERY server save (owner, 13 Dec: a Muay Thai topic track showed as a plain Daily Track:
+// the 13.5 minute last-resort save in v797 stamped the mode but not the topic). Target plan, Daily / Revision mode, and the topic provenance.
+function thServerStamp(track, o) {
+  if (o.targetPlan) track.targetPlan = o.targetPlan
+  if (o.cheapWriter) track.writerThinking = 'off'
+  track = stampTrackMode(track, o.mode === 'revision' ? 'revision' : 'daily', []) || track
+  if (o.topic && o.topic.id) {   // the same topic provenance the Thai screen adds on the phone
+    Object.assign(track, { trackType: 'daily', selectionMode: 'topic', topicId: o.topic.id, topicTitle: o.topic.title, topicsVersion: TOPICS_VERSION, qcVersion: QC_VERSION,
+      selectedRevisionTargetIds: (track.selectedTargetIds || []).filter(id => !(track.selectedNewTargetIds || []).includes(id)), topicSkipped: o.topic.topicSkipped || [] })
+    track.trackContext = { ...track.trackContext, selectionMode: 'topic', topicId: o.topic.id }
+  }
+  return track
+}
+// v799 — a quality summary at the end of the server log, read from the run's own log lines, so a cheaper run can be compared with earlier ones:
+// lines the early meaning check rejected, how many checks a recall needed, the final audit (accepted / rejected, target coverage) and the
+// average score of the prompt check (n/5).
+function thServerQualityTally() {
+  const q = { judged: 0, rejected: 0, recalls: 0, checks: 0, audit: null, scores: [] }
+  return {
+    q,
+    add(m) {
+      const t = String(m || ''); let x
+      if ((x = t.match(/EARLY_SEMANTIC_GATE batch \d+: (\d+) line\(s\) judged · (\d+) rejected/))) { q.judged += +x[1]; q.rejected += +x[2] }
+      if (/^✅ .* passed: /.test(t.replace(/^\[[\d:]+\]\s*/, ''))) (t.match(/at its (\d+)(?:st|nd|rd|th) check/g) || []).forEach(y => { q.recalls++; q.checks += +y.match(/(\d+)/)[1] })
+      if ((x = t.match(/FINAL_TRACK_AUDIT \([^)]*\): accepted (\d+)\/(\d+).*?rejected (\d+).*?coverage (\d+)\/(\d+)/))) q.audit = { ok: +x[1], of: +x[2], rej: +x[3], cov: +x[4], tgt: +x[5] }
+      if ((x = t.match(/\] score (\d)\/5\s*$/))) q.scores.push(+x[1])
+    },
+    log(L) {
+      try {
+        const p = []
+        if (q.judged) p.push('meaning check rejected ' + q.rejected + '/' + q.judged + ' lines (' + Math.round(100 * q.rejected / q.judged) + '%)')
+        if (q.recalls) p.push('recalls passed after ' + (q.checks / q.recalls).toFixed(2) + ' checks on average (' + q.recalls + ' recalls)')
+        if (q.audit) p.push('final audit accepted ' + q.audit.ok + '/' + q.audit.of + ', rejected ' + q.audit.rej + ', coverage ' + q.audit.cov + '/' + q.audit.tgt)
+        if (q.scores.length) p.push('prompt check ' + (q.scores.reduce((a, b) => a + b, 0) / q.scores.length).toFixed(2) + '/5 over ' + q.scores.length + ' prompts')
+        if (p.length) L('📊 QUALITY ' + p.join(' · '))
+      } catch (e) {}
+    }
+  }
+}
+// v799 — the run's cost by step at the end of the server log (owner, 13 Dec: "40+ cents is not cheap"): requests, input (and how much of it came from the
+// prompt cache), output (and how much of that was thinking), and US$ / S$ per step, so a real run shows where the money goes.
+function thServerCostLog(L) {
+  try {
+    const runId = AI_CTX.runId; if (!runId) return
+    const rows = AI_LEDGER.filter(r => r.runId === runId && !r.latched && !r.deduped && !r.cancelled)
+    if (!rows.length) return
+    const by = new Map(); let T = { n: 0, cost: 0, inp: 0, cached: 0, out: 0, think: 0 }
+    const add = (b, r) => { const u = r.usage || {}; b.n++; b.cost += r.costUsd || 0; b.inp += u.prompt || 0; b.cached += u.cached || 0; b.out += u.output != null ? u.output : (u.candidates || 0) + (u.thoughts || 0); b.think += u.thoughts || 0 }
+    rows.forEach(r => { const k = r.stage || 'other'; if (!by.has(k)) by.set(k, { n: 0, cost: 0, inp: 0, cached: 0, out: 0, think: 0 }); add(by.get(k), r); add(T, r) })
+    const k = x => x >= 1000 ? Math.round(x / 1000) + 'k' : String(x)
+    const line = (name, b) => name + ': ' + b.n + ' req · in ' + k(b.inp) + (b.cached ? ' (cached ' + k(b.cached) + ')' : '') + ' · out ' + k(b.out) + (b.think ? ' (thinking ' + k(b.think) + ')' : '') +
+      ' · US$' + b.cost.toFixed(4) + ' (S$' + (b.cost * AI_USD_TO_SGD).toFixed(3) + ')'
+    L('💰 COST ' + line('total', T))
+    ;[...by.entries()].sort((a, b) => b[1].cost - a[1].cost).slice(0, 12).forEach(([name, b]) => L('💰   ' + line(name, b) + ' · ' + Math.round(100 * b.cost / (T.cost || 1)) + '%'))
+  } catch (e) {}
 }
 
 // server side, Japanese and Mandarin: the screen's targets (with their selection roles) and approved scene → the same generation the screen runs → QC / FINAL_TRACK
@@ -20501,6 +20554,12 @@ function anthropicCacheBlocks(text) {
 // 18 Nov (owner: raise the thinking where a listening track is made coherent): the stages that decide whether the story hangs together (the plan, the beats, the whole-story review and the
 // whole-track coherence judge) run at HIGH, writing / fixing / repair and the per-scene checks at MEDIUM, and the mechanical or translation stages stay LOW. One table for every
 // language and every listening path (story, scene, module): the stage label is shared. It applies only when the optional model is selected; the server function accepts low / medium / high.
+// v798 (owner, 13 Dec: "a Thai Daily at 40+ cents is not cheap — as cheap as possible") — the JUDGING stages answer without thinking. Haiku thinks before
+// every answer unless told not to, and thinking is billed as output (5x the input price); on a pass / fail verdict over a list of lines it was most of the
+// bill (v723 measured ~85% of the output tokens on the yes-and stages). The writing, rewriting and recovery stages keep their thinking.
+const ANTHROPIC_NO_THINKING_STAGES = /^(C_group_eval|E_cue_check|F_naturalness_final|L_final_cue_audit|F_scene_critic|F_main_coherence|CUE_CHECK|NATURALNESS_CHECK)$/
+// v799 — the Thai server run's writing steps, which answer without thinking when the job asks for "Cheaper writing" (TH_CHEAP_WRITER_KEY, on by default)
+const TH_CHEAP_WRITER_STAGES = /^(A_generation|B_generation_retry|H_recovery|G_|O_word_usage|F_scene_polish)/
 const ANTHROPIC_STAGE_EFFORT = Object.freeze({
   O_cue_fidelity: 'low', Y_bridge: 'low', Y_batch: 'low', Y_fix: 'low', Y_judge: 'low', Y_seed: 'low', Y_line: 'low', Y_gate: 'low', Y_final: 'low',
   // listening — the plan and the judges
@@ -20614,7 +20673,7 @@ function aiRunSpend(runId, provider) {
 // ── the Anthropic transport (one ledger row per HTTP attempt, like Gemini) ──────────────────────────────────────────────
 async function anthropicRequest({ model, messages, maxTokens, signal, stage, json, _chain, _promptText, runCtl, runId }) {
   const stageNow = stage || aiStageOf(_promptText, _chain)
-  let req = anthropicRequestBody({ model, messages, maxTokens, json, effort: anthropicStageEffort(stageNow), noThinking: (/^Y_/.test(String(stageNow)) || stageNow === 'O_cue_fidelity') && THAI_YESAND.noThinking && !(stageNow === 'Y_bridge' && THAI_YESAND.bridgeThinking && !THAI_YESAND._bridgeNoThink) })
+  let req = anthropicRequestBody({ model, messages, maxTokens, json, effort: anthropicStageEffort(stageNow), noThinking: ANTHROPIC_NO_THINKING_STAGES.test(String(stageNow)) || (TH_SERVER_RUN && TH_SERVER_RUN.cheapWriter && TH_CHEAP_WRITER_STAGES.test(String(stageNow))) || ((/^Y_/.test(String(stageNow)) || stageNow === 'O_cue_fidelity') && THAI_YESAND.noThinking && !(stageNow === 'Y_bridge' && THAI_YESAND.bridgeThinking && !THAI_YESAND._bridgeNoThink)) })
   const latched = AI_ANTHROPIC_LATCH.get(runId)
   const notSent = (why, err) => { const row = aiRecordStart({ provider: 'anthropic', stage: stageNow, model, chain: _chain, prompt: _promptText, maxTokens: req.body.max_tokens }); row.latched = true; aiRecordEnd(row, { http: null, ok: false, error: why }); throw err }
   if (latched) notSent('LATCHED: ' + latched.fatalProvider.reason, latched)
@@ -48734,12 +48793,15 @@ function Generator({ vocab, mode, onGenerated, onAutoSave, onBack, apiKey, onPho
               ▶ {mode === 'daily' && thUseGen2 ? 'Generate with the NEW generator (test)' : 'Generate Track from this Scene'}
             </Btn>)}
             {mode === 'daily' && !resumeDraft && <Gen2Switch settingKey={TH_GEN2_SETTING_KEY} onChange={setThUseGen2} />}
+            {(mode === 'daily' || mode === 'revision') && !resumeDraft && AI_GEN_PREF.model !== GEMINI_DEFAULT_MODEL && <Gen2Switch settingKey={TH_CHEAP_WRITER_KEY} defaultOn label='Cheaper writing'
+              note='Server tracks: the writing steps answer without thinking (about 7–10 cents a track instead of about 25). Untick to compare with full thinking.' />}
             {(mode === 'daily' || mode === 'revision') && !resumeDraft && !(customTargets && customTargets.length && mode !== 'revision') && (
               <ServerGenerateButton lang="th" mode={mode} label={'Thai ' + (mode === 'revision' ? 'Revision' : 'Daily') + ' · ' + activeTargets.length + ' words'} apiKey={apiKey} onStarted={onBack}
                 buildPayload={async () => ({ targets: activeTargets, anchors: activeAnchors, targetCounts, scene: sceneDataRef.current,
                   topic: topic ? { id: topic.id, title: topic.title, selectedNewTargetIds: (_revCanon && _revCanon.selectedNewTargetIds) || [], topicSkipped: (_revCanon && _revCanon.topicSkipped) || [] } : null,
                   framing: mode === 'daily' ? (_framingPick || null) : null,
                   useGen2: mode === 'daily' && (await stGet(TH_GEN2_SETTING_KEY).catch(() => null)) === true,
+                  cheapWriter: (await stGet(TH_CHEAP_WRITER_KEY).catch(() => null)) !== false,
                   targetPlan: makeTargetPlan(activeTargets.length, _selection.short && !topic && (mode === 'daily' || mode === 'revision')) })} />
             )}
             <Btn onClick={() => { sceneDataRef.current = null; setSceneData(null); setSessionTargets(null); setSessionAnchors(null); setPhase('starting') }}
@@ -60550,6 +60612,9 @@ function gen2LessonSections(pairs, surfaceOf) {
   return { version: 'gen2-sections/1', scenes }
 }
 const TH_GEN2_SETTING_KEY = 'tt-th-gen2'
+// v799 — "Cheaper writing" for Thai server tracks (owner, 13 Dec: "I want quality under 10 cents"): the writing steps answer without thinking.
+// ON unless the learner unticks it; remembered on this device; sent with the server job, so a run each way can be compared.
+const TH_CHEAP_WRITER_KEY = 'tt-th-cheap-writer'
 // Thai: Gen2 writes the recalls; they are typed exactly as generateConversationTrack types its content lines and then pass
 // the same generation tail (closed-vocabulary gate → final phonetics → final audit). The screen's own QC / FINAL_TRACK /
 // Save run unchanged afterwards. Returns { pairs, targets } (the lesson's targets: deferred words are replaced by due
@@ -60671,15 +60736,15 @@ async function zhGen2MainTrack(o) {
 }
 // v680 — the "Use the new generator (test)" tick box for Thai and Mandarin. OFF unless the learner turns it on; remembered on
 // this device. It only stores the choice: each screen reads the setting itself when generation starts.
-function Gen2Switch({ settingKey, onChange, note }) {
+function Gen2Switch({ settingKey, onChange, note, label, defaultOn }) {
   const [on, setOn] = useState(false)
-  useEffect(() => { let go = true; stGet(settingKey).then(v => { if (go) { setOn(v === true); onChange && onChange(v === true) } }).catch(() => {}); return () => { go = false } }, [settingKey])
+  useEffect(() => { let go = true; stGet(settingKey).then(v => { const x = v == null ? !!defaultOn : v === true; if (go) { setOn(x); onChange && onChange(x) } }).catch(() => {}); return () => { go = false } }, [settingKey])
   const toggle = v => { setOn(v); onChange && onChange(v); stSet(settingKey, v).catch(() => {}) }
   return (
     <div>
       <label style={{ display:'flex', alignItems:'center', gap:8, fontSize:13, color:'var(--text-2)', cursor:'pointer' }}>
         <input type="checkbox" checked={on} onChange={e => toggle(e.target.checked)} />
-        {'\u{1F9EA}'} Use the new generator (test)
+        {'\u{1F9EA}'} {label || 'Use the new generator (test)'}
       </label>
       {on && <p style={{ fontSize:11, color:'var(--muted)', margin:'4px 0 0' }}>{note || 'Test version: each sentence is checked by a second model. A word it cannot teach well is left for a later lesson (it stays due). Costs a little more than the standard generator.'}</p>}
     </div>

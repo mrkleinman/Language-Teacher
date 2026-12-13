@@ -217,7 +217,7 @@ const KEY = 'k', MODEL = 'gemini-2.5-flash-lite'
     // the server function forwards the cached block (and only an ephemeral cache_control, at most 4)
     const os = require('os'), path = require('path')
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lt-proxy60-')), modFile = path.join(tmp, 'anthropic.mjs')
-    fs.writeFileSync(modFile, fs.readFileSync('../netlify/edge-functions/anthropic.js', 'utf8').replace(/^import Anthropic from "npm:@anthropic-ai\/sdk@[\d.]+";$/m, 'const Anthropic = null; const Netlify = null;'))
+    fs.writeFileSync(modFile, fs.readFileSync('../netlify/edge-functions/anthropic.js', 'utf8').replace(/^import Anthropic from "(?:npm:)?@anthropic-ai\/sdk(?:@[\d.]+)?";.*$/m, 'const Anthropic = null; const Netlify = null;'))
     const mod = await import('file://' + modFile)
     const bp = mod.buildParams({ model: 'claude-haiku-5-5', max_tokens: 100, system: [{ type: 'text', text: 'S', cache_control: { type: 'ephemeral', ttl: '1h' } }],
       messages: [{ role: 'user', content: [{ type: 'text', text: 'A', cache_control: { type: 'ephemeral' } }, { type: 'image', source: {} }, { type: 'text', text: 'B', cache_control: { type: 'ephemeral' } }, { type: 'text', text: 'C', cache_control: { type: 'ephemeral' } }, { type: 'text', text: 'D', cache_control: { type: 'ephemeral' } }] }] }).params

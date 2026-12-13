@@ -78,7 +78,7 @@ const T = (id, name, ok, got) => { n++; if (!ok) fails++; out.push((ok ? 'PASS '
     // v723: the yes-and DAILY hooks live in the Daily generator, behind THAI_YESAND.daily (off); the test-track writer (yesAndTestTrack) is still only used by the benchmark entry
     const g0 = src.indexOf('async function generateConversationTrack'), body = src.slice(g0, g0 + 60000)
     T('Y4', 'the Daily is yes-and by default (v724: THAI_YESAND.daily on, bridge written with thinking); the free-written test-track writer stays OFF and the Daily generator reaches yes-and only through THAI_YESAND.daily (ordering and bridges), never the test-track writer',
-      c.ev('THAI_YESAND').on === false && c.ev('THAI_YESAND').daily === true && c.ev('THAI_YESAND').bridgeThinking === true && !/yesAndTestTrack|yesAndConversation/.test(body) && /thaiYesAndBridges\(allPairs/.test(body) && /if \(THAI_YESAND\.daily && dailyV693On\(\)\)/.test(body), [c.ev('THAI_YESAND').on, c.ev('THAI_YESAND').daily])
+      c.ev('THAI_YESAND').on === false && c.ev('THAI_YESAND').daily === true && c.ev('THAI_YESAND').bridgeThinking === true && !/yesAndTestTrack|yesAndConversation/.test(body) && /thaiYesAndBridges\(allPairs/.test(body) && /if \(THAI_YESAND\.daily && dailyV693On\(\)( && !_budgetSkip\('yes-and bridges between exchanges', \d+\))?\)/.test(body), [c.ev('THAI_YESAND').on, c.ev('THAI_YESAND').daily])
   }
   {
     // v723: the final Daily line pass re-ran the clause-space collapser on module lines (ดี ฉันรอเริ่มค่ะ → ดีฉันรอเริ่มค่ะ); module lines keep their vetted spacing like the other two paths

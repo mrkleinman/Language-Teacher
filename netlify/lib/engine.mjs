@@ -24,13 +24,21 @@ const inert = () => new Proxy(function () {}, { get: (t, p) => (p === Symbol.toP
 const EXPORTS = ["thaiServerTrack", "jaServerTrack", "zhServerTrack", "thaiDailyFromTargets", "GEMINI_DEFAULT_MODEL", "aiBeginRun", "aiUsageSummary", "APP_VERSION", "stTrackId", "stTrackOrder", "aiSetGenerationPreference", "aiSetAnthropicAccess",
 ];
 
-export function loadEngine(log) {
+// opts.signal (optional): once it is aborted (the learner pressed Stop), every request the engine makes, and any still waiting, is aborted
+export function loadEngine(log, opts) {
   const timers = new Set();
+  const signal = opts && opts.signal;
+  const stoppable = !signal ? fetch : (u, o) => {
+    if (signal.aborted) return Promise.reject(new Error("stopped by the learner"));
+    const own = o && o.signal;
+    const s = own && typeof AbortSignal.any === "function" ? AbortSignal.any([own, signal]) : signal;
+    return fetch(u, { ...(o || {}), signal: s });
+  };
   const ctx = {
     console: { log: () => {}, info: () => {}, debug: () => {}, warn: (...a) => log && log("warn: " + a.join(" ")), error: (...a) => log && log("error: " + a.join(" ")) },
     setTimeout: (f, ms, ...a) => { const t = setTimeout(f, ms, ...a); if (t.unref) t.unref(); return t; }, clearTimeout,
     setInterval: (f, ms, ...a) => { const t = setInterval(f, ms, ...a); if (t.unref) t.unref(); timers.add(t); return t; }, clearInterval,
-    queueMicrotask, structuredClone, fetch, Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal, Blob,
+    queueMicrotask, structuredClone, fetch: stoppable, Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal, Blob,
     atob, btoa, Promise, JSON, Math, Date, crypto: webcrypto, performance: { now: () => Date.now() },
     localStorage: memStore(), sessionStorage: memStore(),
     navigator: { userAgent: "language-teacher-server", onLine: true, language: "en" },

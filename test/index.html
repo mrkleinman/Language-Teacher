@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v795"/>
+<meta name="app-version" content="v796"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v795';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v795').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v796';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v796').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -17237,7 +17237,10 @@ function CloudSyncCard() {
 async function thaiServerTrack(o) {
   const L = o.L || (() => {})
   const out = await thaiDailyFromTargets({ targets: o.targets, anchors: o.anchors || [], targetCounts: o.targetCounts || null, framing: o.framing || null,
-    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0, concurrency: 5 })
+    scene: o.scene || null, mode: o.mode === 'revision' ? 'revision' : 'daily', vocab: o.vocab, apiKey: o.apiKey, model: o.model, L, useGen2: !!o.useGen2, topicNewIds: o.topic ? (o.topic.selectedNewTargetIds || []) : null, throttleMs: 0, concurrency: 5,
+    // v796 — the server stops a run at 15 minutes and the whole track is lost (live v795 log, 13 Dec: it was still judging groups at 14:08). The optional
+    // later steps (bridges, cue pass, prompt check, group judging) are skipped once this budget is spent, so the track is always finished and saved.
+    deadline: Date.now() + 12 * 60 * 1000 })
   let track = out && out.track
   if (!track) return out
   if (o.targetPlan) track.targetPlan = o.targetPlan
@@ -20992,7 +20995,7 @@ async function thaiDailyFromTargets(o) {
     if (meta && meta.recallAccepted) return
     if (meta && meta.wordStatus) L('━━ ' + meta.wordStatus)
     else if (meta && meta.apiError) L(meta.apiError)
-  }, vocab, model, { cancelled: false }, sd, (o.throttleMs != null || o.concurrency != null) ? { throttleMs: o.throttleMs, concurrency: o.concurrency } : undefined)
+  }, vocab, model, { cancelled: false }, sd, (o.throttleMs != null || o.concurrency != null || o.deadline) ? { throttleMs: o.throttleMs, concurrency: o.concurrency, deadline: o.deadline || null } : undefined)
   await phonP
   const _topicNew = Array.isArray(o.topicNewIds) ? new Set(o.topicNewIds) : null    // a Topic Track: "new" is the selector's role, not the word's status
   const _isNewKw = w => _topicNew ? _topicNew.has(w.id) : w.status === 'new'
@@ -21016,7 +21019,7 @@ async function thaiDailyFromTargets(o) {
   let shown = track, _finalTrack = track
   try {
     const qrCancel = { current: false }
-    const result = await runQualityCheckCore(track, apiKey, model, { onLog: L, onProgress: () => {}, cancelRef: qrCancel, vocab, deferMetadata: true, concurrency: o.concurrency })
+    const result = await runQualityCheckCore(track, apiKey, model, { onLog: L, onProgress: () => {}, cancelRef: qrCancel, vocab, deferMetadata: true, concurrency: o.concurrency, deadline: o.deadline || null })
     if (result) {
       _finalTrack = await finaliseThaiTrackAfterQc(track, result, { vocab, apiKey, model, onLog: L, cancelRef: qrCancel })
       const _ft = _finalTrack
@@ -31278,6 +31281,31 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
     const byT = new Map()
     dropped.forEach(p => { if (!byT.has(p.targetId)) byT.set(p.targetId, []); byT.get(p.targetId).push(p) })
     const fresh = []
+    // v796 — a server run (genOpts.concurrency > 1) regenerates the affected targets AT ONCE (live v795 log: 3 targets one after another took 55 s);
+    // the candidates are still taken in target order below, so the duplicate check sees every earlier target's new lines. The phone: one by one, as before.
+    const _regenOne = async (tid, olds, ctxLines) => {
+      const tg = targets.find(x => x && x.id === tid)
+      if (!tg) return null
+      const _survivors = allPairs.filter(p => p && p.pairType === 'content' && p.targetId === tid)
+      const _whole = dailyV693On() && _survivors.length > 0 && !_survivors.some(p => thaiIsBankLine(p)) && _survivors.every(p => p.recallIndex != null)
+      tg._earlyRejected = olds.map(p => ({ thai: p.thai, why: why.get(p.thai) || '' }))
+      tg._maxChecks = 3
+      olds.forEach(p => { if (p.recallIndex != null && _thLedger.count(tid, p.recallIndex)) _thLedger.settle(tid, p.recallIndex, 'rejected', 'semantic QC: ' + (why.get(p.thai) || 'rejected')) })
+      tg._ledger = _thLedger; tg._slotPlan = _whole ? [1, 2, 3] : olds.map(p => p.recallIndex).filter(r => r != null); tg._stage = 'early-regeneration'
+      _early.regenerated++
+      let ls = null
+      try { ls = await generateWordLines(tg, scene, charA, charB, ctxLines, vocab, apiKey, GEN_MODEL, Math.max(0, genOrder.indexOf(tg)), onProgress, '', usedSubjects) }
+      catch (e) { if (e && (e.cancelled || e.fatalProvider || e.code === 'INTERNAL_SPEAKER_MAP_CONFLICT')) throw e; ls = null }
+      tg._earlyRejected = null; tg._maxChecks = null; tg._slotPlan = null; tg._stage = null
+      return { ls, survivors: _survivors, whole: _whole }
+    }
+    const _pre = new Map()
+    if (_waveN > 1 && byT.size > 1) {
+      if (stopSignal && stopSignal.cancelled) throw _cancelledError('Thai generation stopped')
+      const _ctx = prevLines.slice()
+      const _rs = await Promise.all([...byT].map(([tid, olds]) => _regenOne(tid, olds, _ctx)))
+      ;[...byT.keys()].forEach((tid, k) => _pre.set(tid, _rs[k]))
+    }
     for (const [tid, olds] of byT) {
       if (stopSignal && stopSignal.cancelled) throw _cancelledError('Thai generation stopped')
       const tg = targets.find(x => x && x.id === tid)
@@ -31286,19 +31314,11 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
       // v713 (D3 blind reviews 6.4 / 6.4: "the exchanges don't hold together"): a single regenerated line was dropped between two
       // lines it was never written with ("I can't answer" with no question; a B line in A's slot → B–A–B). When a model-written
       // exchange loses a line, the WHOLE exchange is rewritten; the surviving lines are kept only if the rewrite fails.
-      const _survivors = allPairs.filter(p => p && p.pairType === 'content' && p.targetId === tid)
-      const _whole = dailyV693On() && _survivors.length > 0 && !_survivors.some(p => thaiIsBankLine(p)) && _survivors.every(p => p.recallIndex != null)
-      tg._earlyRejected = olds.map(p => ({ thai: p.thai, why: why.get(p.thai) || '' }))
-      tg._maxChecks = 3
       // v672 §1 — the semantic verdict SETTLES the dropped recall's last check (no new check); its regeneration continues
-      // THAT recall's history (it never restarts at "1st check"), and only the rejected slots are asked for
-      olds.forEach(p => { if (p.recallIndex != null && _thLedger.count(tid, p.recallIndex)) _thLedger.settle(tid, p.recallIndex, 'rejected', 'semantic QC: ' + (why.get(p.thai) || 'rejected')) })
-      tg._ledger = _thLedger; tg._slotPlan = _whole ? [1, 2, 3] : olds.map(p => p.recallIndex).filter(r => r != null); tg._stage = 'early-regeneration'
-      _early.regenerated++
-      let ls = null
-      try { ls = await generateWordLines(tg, scene, charA, charB, prevLines, vocab, apiKey, GEN_MODEL, Math.max(0, genOrder.indexOf(tg)), onProgress, '', usedSubjects) }
-      catch (e) { if (e && (e.cancelled || e.fatalProvider || e.code === 'INTERNAL_SPEAKER_MAP_CONFLICT')) throw e; ls = null }
-      tg._earlyRejected = null; tg._maxChecks = null; tg._slotPlan = null; tg._stage = null
+      // THAT recall's history (it never restarts at "1st check"), and only the rejected slots are asked for (both in _regenOne)
+      const _r = _pre.size ? _pre.get(tid) : await _regenOne(tid, olds, prevLines)
+      if (!_r) continue
+      const ls = _r.ls, _survivors = _r.survivors, _whole = _r.whole
       // v682 — never a line the track already has for ANOTHER target (live v682 Thai: the regenerated คะ slot became
       // ตั๋วใบนั้น ราคาเท่าไหร่คะ, identical to a ใบ line — caught only by the FINAL duplicate audit → NOT_READY)
       const _sp = x => String(x || '').replace(/\s+/g, '')
@@ -31354,9 +31374,11 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
   // topic), then the wave's results are taken IN TARGET ORDER through the unchanged per-target steps below. (Live logs, 10-11 Dec: one writer request to the optional model takes
   // 12-30 s and a target needs 1-3, so 30 targets one by one need 20+ minutes; the server asks for 5 at once; the same number of requests run at once in the later checks.)
   const _waveN = Math.max(1, Math.min(6, Math.floor(Number(genOpts && genOpts.concurrency)) || 1))
+  const _earlyJobs = []; let _earlyFatal = null
   for (let _w0 = 0; _w0 < genOrder.length; _w0 += _waveN) {
     // v649: Cancel / leaving the screen stops the loop (stopSignal used to be passed but never read)
     if (stopSignal && stopSignal.cancelled) throw _cancelledError('Thai generation stopped')
+    if (_earlyFatal) throw _earlyFatal
     const _waveIdx = []; for (let k = _w0; k < Math.min(genOrder.length, _w0 + _waveN); k++) _waveIdx.push(k)
     const _snapPrev = _waveIdx.length > 1 ? prevLines.slice() : prevLines, _snapTopic = runningTopic
     const _waveLines = await Promise.all(_waveIdx.map(async i => {
@@ -31436,7 +31458,12 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
       const _next = genOrder[i + 1]
       const _sceneEnds = !_next || _next._sceneId !== target._sceneId
       if (apiKey && (_earlyPending.length >= 24 || (_sceneEnds && _earlyPending.length >= 12) || !_next)) {
-        try { await _earlyFlush() } catch (e) { if (e && (e.cancelled || e.fatalProvider || e.code === 'INTERNAL_SPEAKER_MAP_CONFLICT')) throw e; _elog('⚠️ early semantic gate skipped: ' + String(e && e.message || e).slice(0, 80)) }
+        const _fatalE = e => e && (e.cancelled || e.fatalProvider || e.code === 'INTERNAL_SPEAKER_MAP_CONFLICT')
+        const _skipE = e => _elog('⚠️ early semantic gate skipped: ' + String(e && e.message || e).slice(0, 80))
+        // v796 — a server run does not wait for the gate: its batch is judged (and its rejected slots rewritten) while the next wave is written
+        // (live v795 log: the waiting cost 3.5 minutes). The batch was taken off _earlyPending when the gate starts; the end of the loop waits for every gate.
+        if (_waveN > 1) _earlyJobs.push(_earlyFlush().catch(e => { if (_fatalE(e)) { if (!_earlyFatal) _earlyFatal = e } else _skipE(e) }))
+        else { try { await _earlyFlush() } catch (e) { if (_fatalE(e)) throw e; _skipE(e) } }
       }
     }
     // Fix 1: extract and record used subjects from generated content
@@ -31473,9 +31500,13 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
     { const _thr = genOpts && genOpts.throttleMs != null ? Math.max(0, Number(genOpts.throttleMs) || 0) : 5000; if (_thr && i < targets.length - 1) await appSleep(_thr) }
     }   // end of this wave's targets
   }
+  if (_earlyJobs.length) { await Promise.all(_earlyJobs); if (_earlyFatal) throw _earlyFatal }
 
   // v723 — yes-and Daily: one short yes-and line between exchanges that meet with the same speaker (one model call; a failing bridge is dropped)
-  if (THAI_YESAND.daily && dailyV693On()) {
+  // v796 — a server run's time budget (genOpts.deadline): the optional bridge and cue passes are skipped when they would not finish in time
+  const _genLeft = () => genOpts && genOpts.deadline ? genOpts.deadline - Date.now() : Infinity
+  const _budgetSkip = (what, need) => { if (_genLeft() >= need) return false; _elog('⏱ TIME_BUDGET: ' + what + ' skipped (the server run is near its 15 minute limit)'); return true }
+  if (THAI_YESAND.daily && dailyV693On() && !_budgetSkip('yes-and bridges between exchanges', 150000)) {
     try { await thaiYesAndBridges(allPairs, vocab, { apiKey, model: GEN_MODEL, targets, chunk: _waveN > 1 ? 7 : 0 }, m0 => onProgress && onProgress(0, targets.length * 3, { apiError: m0 }, null, null)) }
     catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e }
   }
@@ -31520,7 +31551,7 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
     onProgress && onProgress(allPairs.length, targets.length*3, { targetThai:'parting', allPairs:[...allPairs] }, ['ai:check-1'], targets.length)
   }
   // v724 — cue / English accuracy pass (THAI_CUE_FIDELITY, off by default): English and cue are made to say exactly what the Thai says; the Thai is never edited
-  if (THAI_CUE_FIDELITY.on && dailyV693On()) {
+  if (THAI_CUE_FIDELITY.on && dailyV693On() && !_budgetSkip('cue / English accuracy pass', 90000)) {
     try { const _cf = await thaiCueFidelityPass(allPairs, { apiKey, model: GEN_MODEL, concurrency: _waveN }, m0 => onProgress && onProgress(0, targets.length * 3, { apiError: m0 }, null, null)); console.info('[cue-fidelity]', JSON.stringify(_cf)) }
     catch (e) { if (e && (e.fatalProvider || e.cancelled)) throw e }
   }
@@ -52059,7 +52090,7 @@ function _qrSourceTarget(src) {
 }
 
 // ── Standalone QR core — used by both auto-run and manual QualityReview ───────
-async function runQualityCheckCore(track, apiKey, model, { onLog, onProgress, cancelRef, vocab, steps, deferMetadata, concurrency } = {}) {   // concurrency: a server run does that many requests at once in the checks
+async function runQualityCheckCore(track, apiKey, model, { onLog, onProgress, cancelRef, vocab, steps, deferMetadata, concurrency, deadline } = {}) {   // concurrency: a server run does that many requests at once in the checks
   // v651 §7 — the Thai QC pipeline refuses Japanese / Mandarin tracks and pairs before any request.
   { const lc = assertQcLanguage(track, 'th'); if (!lc.ok) throw pipelineInternalError(lc.code, lc.detail) }
   const cancelled = () => cancelRef && cancelRef.current
@@ -52109,6 +52140,9 @@ async function runQualityCheckCore(track, apiKey, model, { onLog, onProgress, ca
   if (repeatedTopics.length) onLog?.(`  ⚠️ Topics appearing 3+ times: ${repeatedTopics.join(', ')} — will be reviewed in group eval`)
   } // end run.corruption
 
+  // v796 — a server run's time budget (deadline, epoch ms; the phone passes none): a step that would not finish in time is skipped, never the track
+  const _qcLeft = () => deadline ? deadline - Date.now() : Infinity
+  if (run.promptMatch && _qcLeft() < 45000) { run.promptMatch = false; onLog?.('⏱ TIME_BUDGET: prompt alignment check skipped (the server run is near its 15 minute limit; the final cue audit still checks every line)') }
   // Step 1: Prompt-match scoring
   if (run.promptMatch) {
   onLog?.('Checking prompt alignment…')
@@ -52129,17 +52163,23 @@ async function runQualityCheckCore(track, apiKey, model, { onLog, onProgress, ca
   onLog?.(`Evaluating ${groups.length} groups…`)
   // v795 — a server run asks the group judge for several groups at once (the plain "judge this group" case only; rewrites still happen one by one, in order)
   const _gjEntries = new Map()
-  if (Math.floor(Number(concurrency)) > 1) {
+  if (Math.floor(Number(concurrency)) > 1 && _qcLeft() >= 20000) {
     const _idxs = []
     groups.forEach((g0, g1) => { if (!g0.indices.some(i => corruptIds.has(i)) && !g0.indices.some(i => bestAttemptIds.has(i)) && !g0.indices.map(i => allPairs[i]).some(p => p._pm && p._pm <= 3)) _idxs.push(g1) })
     _idxs.forEach(g1 => { const en = {}; en.p = new Promise(res => { en.res = res }); _gjEntries.set(g1, en) })
     let _gx = 0; const _gn = Math.max(1, Math.min(6, Math.floor(Number(concurrency)) || 1))
-    Promise.all(Array.from({ length: _gn }, async () => { for (;;) { const k = _gx++; if (k >= _idxs.length || cancelled()) return; const g1 = _idxs[k], en = _gjEntries.get(g1)
+    Promise.all(Array.from({ length: _gn }, async () => { for (;;) { const k = _gx++; if (k >= _idxs.length || cancelled()) return
+      // v796 — out of time: every group not judged yet is released (the loop below stops at the first of them)
+      if (_qcLeft() < 20000) { _idxs.slice(k).forEach(g2 => _gjEntries.get(g2).res({ __timeSkip: true })); return }
+      const g1 = _idxs[k], en = _gjEntries.get(g1)
       try { en.res(await _qrEvaluateGroup(groups[g1], allPairs, apiKey, model)) } catch (e) { en.res({ __err: e }) } } })).catch(() => {})
   }
 
   for (let gi = 0; gi < groups.length; gi++) {
     if (cancelled()) break
+    // v796 — out of time: the groups not judged yet keep their lines (they already passed the early semantic gate, and the final audit still checks each one)
+    const _timeOut = () => { counts.timeSkipped = groups.length - gi; onLog?.(`⏱ TIME_BUDGET: ${groups.length - gi} of ${groups.length} groups not judged again (the server run is near its 15 minute limit; their lines passed the early check and still face the final audit)`) }
+    if (_qcLeft() < 20000) { _timeOut(); break }
     const group = groups[gi]
     onProgress?.(Math.round(gi / groups.length * 100), group.targetWord)
     try {
@@ -52174,6 +52214,7 @@ async function runQualityCheckCore(track, apiKey, model, { onLog, onProgress, ca
         counts.prompt_fix++
       } else {
         verdict = _gjEntries.has(gi) ? await _gjEntries.get(gi).p : await _qrEvaluateGroup(group, allPairs, apiKey, model)
+        if (verdict && verdict.__timeSkip) { _timeOut(); break }
         if (verdict && verdict.__err) throw verdict.__err
       }
       // v693: a Daily track forgives topic changes between targets. A verdict whose ONLY complaint is a topic jump / missing bridge (the

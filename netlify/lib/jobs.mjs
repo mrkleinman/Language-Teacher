@@ -10,6 +10,8 @@ export const jobsStore = () => getStore({ name: "lt-jobs", consistency: "strong"
 export const dataStore = () => getStore({ name: "lt-data", consistency: "strong" });
 
 export async function readJob(id) { return (await jobsStore().get("job-" + id, { type: "json" })) || null; }
+// a stop the learner asked for: its own record ("cancel-<id>"), so the running job's own writes can never overwrite it
+export async function cancelRequested(id) { return !!(await jobsStore().get("cancel-" + id, { type: "json" }).catch(() => null)); }
 export async function writeJob(job) { job.updatedAt = new Date().toISOString(); await jobsStore().setJSON("job-" + job.id, job); return job; }
 
 const trackId = (t) => (t && (t.id != null ? t.id : t.createdAt));

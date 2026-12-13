@@ -77,7 +77,7 @@ async function run(opts) {
   T('B3', 'budget spent DURING the group judging: the judging stops there (no wait on the queued groups) and the track is still made', j.ok && j.targets === a.targets && /TIME_BUDGET: \d+ of \d+ groups not judged again/.test(jl) && j.groupCalls < 28 && !j.budget.some(l => /yes-and|cue \//.test(l)),
     { ok: j.ok, t: j.targets, groupCalls: j.groupCalls, budget: j.budget })
   const srv = SRC.slice(SRC.indexOf('async function thaiServerTrack('), SRC.indexOf('async function jazhServerFinish('))
-  T('C1', 'thaiServerTrack gives the run a 12 minute budget (the platform stops it at 15)', /deadline: Date\.now\(\) \+ 12 \* 60 \* 1000/.test(srv))
+  T('C1', 'thaiServerTrack gives the first stages a time budget (v797: 11 minutes, see tests134 for the final stage)', /deadline: run\.qcAt/.test(srv) && /qcMin: 11, finalMin: 12, hardMin: 13\.5/.test(SRC))
   console.log(out.join('\n') + '\n\nv796 Thai server time budget + background gate: ' + (n - fails) + '/' + n + (fails ? ' — ' + fails + ' FAILED' : ' — ALL PASS'))
   process.exit(fails ? 1 : 0)
 })().catch(e => { console.error('ERR', e && e.stack || e); process.exit(1) })

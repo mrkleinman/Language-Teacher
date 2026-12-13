@@ -17348,6 +17348,24 @@ async function serverJobStart(o) {
   sjobsEmit(); sjobsPollSoon(5000)
   return j.id
 }
+// stop a track that is being written on the server (any language): the server's run checks for the stop every few seconds, aborts its
+// requests and ends without saving anything; tracks already in the list are never touched. The row shows "stopping…" until the server says stopped.
+async function serverJobCancel(id) {
+  const url = sjobsUrl(), code = await cloudAccessCode()
+  if (!url || !code) throw new Error('Turn on the online copy first (Settings → Online copy of your data).')
+  const x = SJOBS.list.find(j => j.id === id)
+  if (x) x.stopping = true
+  sjobsEmit()
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lt-access': code }, body: JSON.stringify({ action: 'cancel', id }) })
+    let j = null; try { j = await r.json() } catch (e) {}
+    if (!r.ok) throw new Error((j && (j.message || j.error)) || ('Server answered ' + r.status))
+    if (x && j && j.status === 'cancelled') x.status = 'cancelled'
+    SJOBS.error = ''
+  } catch (e) { if (x) x.stopping = false; SJOBS.error = 'Could not stop the track: ' + String(e && e.message || e) }
+  finally { sjobsEmit(); sjobsPollSoon(4000) }
+}
+const sjobEnded = x => x.status === 'done' || x.status === 'failed' || x.status === 'cancelled'
 // a track written on the server cost what the server's ledger says: show it in the header chip (last track) like a track made on the phone
 const SJOB_COSTED_KEY = 'tt-sjobs-costed'
 function sjobsRecordCosts() {
@@ -17371,7 +17389,7 @@ async function serverJobsRefresh() {
     try { sjobsRecordCosts() } catch (e) {}
     // a job that has just finished: its track is in the online copy now; bring it in
     if (SJOBS.list.some(x => x.status === 'done' && before.has(x.id) && before.get(x.id) !== 'done')) cloudSyncNow('job-done')
-    if (!SJOBS.loaded) { SJOBS.loaded = true; SJOBS.list.forEach(x => { if (x.status === 'done' || x.status === 'failed') SJOBS.seenDone.add(x.id) }) }
+    if (!SJOBS.loaded) { SJOBS.loaded = true; SJOBS.list.forEach(x => { if (sjobEnded(x)) SJOBS.seenDone.add(x.id) }) }
   } catch (e) { SJOBS.error = String(e && e.message || e) }
   finally { sjobsEmit(); sjobsPollSoon() }
 }
@@ -17422,6 +17440,7 @@ function ServerJobsButton() {
   const s = useServerJobs()
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(Date.now())
+  const [askStop, setAskStop] = useState('')
   useEffect(() => {
     serverJobsRefresh()
     const v = () => { if (document.visibilityState === 'visible') { setNow(Date.now()); serverJobsRefresh() } }
@@ -17432,8 +17451,8 @@ function ServerJobsButton() {
   if (!cloudEnabled()) return null
   const shown = s.list.filter(x => !s.hidden.has(x.id))
   const running = shown.filter(x => x.status === 'queued' || x.status === 'running')
-  const fresh = shown.filter(x => (x.status === 'done' || x.status === 'failed') && !s.seenDone.has(x.id))
-  const recent = shown.filter(x => (x.status === 'done' || x.status === 'failed') && s.seenDone.has(x.id)).slice(0, 20)
+  const fresh = shown.filter(x => sjobEnded(x) && !s.seenDone.has(x.id))
+  const recent = shown.filter(x => sjobEnded(x) && s.seenDone.has(x.id)).slice(0, 20)
   const name = x => (SJOB_LANG_NAMES[x.lang] || x.lang) + ' ' + (x.mode === 'revision' ? 'Revision' : 'Daily')
   const dismiss = () => { fresh.forEach(x => s.seenDone.add(x.id)); sjobsEmit() }
   const lastLine = x => { const l = (x.log || []).filter(m => m && !/^━━/.test(m)).slice(-1)[0] || (x.log || []).slice(-1)[0] || ''; return String(l).replace(/^[▶━\s]+/, '').slice(0, 90) }
@@ -17455,12 +17474,16 @@ function ServerJobsButton() {
         {!running.length && !fresh.length && !recent.length && <div style={{ color: '#94a3b8', padding: '6px 0' }}>Nothing is being written right now. Use “Generate Track” on a scene preview to start a track; it is written on the server, so you can leave the app while it writes.</div>}
         {running.map(x => { const p = sjobProgress(x, now); return (
           <div key={x.id} style={row}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}><b>{name(x)}</b><span style={{ color: '#7dd3fc', flex: 1, textAlign: 'right' }}>{p.pct}% · {p.eta}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}><b>{name(x)}</b><span style={{ color: '#7dd3fc', flex: 1, textAlign: 'right' }}>{x.stopping ? 'stopping…' : p.pct + '% · ' + p.eta}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button>
+              {!x.stopping && askStop !== x.id && <button onClick={() => setAskStop(x.id)} aria-label="Stop this track" title="Stop writing this track" style={{ background: 'none', border: '1px solid #b91c1c', color: '#fca5a5', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⏹ Stop</button>}</div>
+            {askStop === x.id && !x.stopping && <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}><span style={{ flex: 1, color: '#fca5a5' }}>Stop this track? Nothing from this run is saved; your other tracks stay.</span>
+              <button onClick={() => { setAskStop(''); serverJobCancel(x.id) }} style={{ background: '#b91c1c', border: 'none', color: '#fff', borderRadius: 8, padding: '2px 10px', fontSize: 12, fontWeight: 700 }}>Stop it</button>
+              <button onClick={() => setAskStop('')} style={{ background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '2px 10px', fontSize: 12 }}>Keep going</button></div>}
             <div style={{ height: 6, borderRadius: 3, background: '#1e293b', overflow: 'hidden', marginTop: 4 }}><div style={{ width: p.pct + '%', height: '100%', background: 'linear-gradient(90deg,#38bdf8,#818cf8)', transition: 'width 1s linear' }} /></div>
             <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>{lastLine(x) || 'starting…'}</div>
           </div>) })}
-        {fresh.map(x => <div key={x.id} style={{ ...row, display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' + sjobCostText(x) : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
-        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8', display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : 'failed'}{sjobCostText(x)} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{x.status !== 'done' && x.error ? ' — ' + String(x.error).slice(0, 80) : ''}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {fresh.map(x => <div key={x.id} style={{ ...row, display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' + name(x) + ' track is ready — it is in your track list.' + sjobCostText(x) : x.status === 'cancelled' ? '⏹ ' + name(x) + ' stopped — no track was made from it.' + sjobCostText(x) : '⛔ ' + name(x) + ' failed: ' + (x.error || 'unknown error')}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
+        {recent.map(x => <div key={x.id} style={{ ...row, color: '#94a3b8', display: 'flex', gap: 8, alignItems: 'flex-start' }}><span style={{ flex: 1 }}>{x.status === 'done' ? '✅ ' : x.status === 'cancelled' ? '⏹ ' : '⛔ '}{name(x)} · {x.status === 'done' ? 'finished' : x.status === 'cancelled' ? 'stopped' : 'failed'}{sjobCostText(x)} {new Date(x.finishedAt || x.updatedAt || x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{x.status === 'failed' && x.error ? ' — ' + String(x.error).slice(0, 80) : ''}</span><button onClick={() => sjobDownloadLog(x)} aria-label="Download this job's log" title="Download the log" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>⬇ Log</button><button onClick={() => sjobsHide([x.id])} aria-label="Delete this notice" style={{ background: 'none', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '0 8px', fontSize: 12 }}>✕</button></div>)}
         {(fresh.length + recent.length) > 1 && <button onClick={() => sjobsHide(fresh.concat(recent).map(x => x.id))} style={{ marginTop: 8, width: '100%', background: 'none', border: '1px solid #475569', color: '#e2e8f0', borderRadius: 8, padding: '6px', fontSize: 12 }}>Delete all finished notices</button>}
         {s.error && <div style={{ color: '#fca5a5', marginTop: 6 }}>{s.error}</div>}
       </div>}

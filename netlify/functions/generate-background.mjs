@@ -42,7 +42,7 @@ export default async (req) => {
     if (job.genPref && job.genPref.model === "claude-haiku-5-5" && process.env.LT_ACCESS_CODE && process.env.URL) {
       api.aiSetGenerationPreference({ ...job.genPref, serverUrl: process.env.URL.replace(/\/+$/, "") + "/api/anthropic" });
       api.aiSetAnthropicAccess(process.env.LT_ACCESS_CODE);
-      L("Model: Claude Haiku 5.5 (writing steps); checks and pronunciation stay on Gemini, as on the phone");
+      L("Model: Claude Haiku 5.5 (every step of the run)");
     }
     L("▶ " + (job.label || job.lang + " " + job.mode) + " · engine " + api.APP_VERSION);
     let out;

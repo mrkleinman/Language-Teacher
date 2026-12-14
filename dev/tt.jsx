@@ -17481,9 +17481,25 @@ function sjobLogText(x) {
   const lines = Array.isArray(x.log) ? x.log : []
   return head.filter(Boolean).join('\n') + '\n\n--- log (' + lines.length + ' line' + (lines.length === 1 ? '' : 's') + ', the newest the server kept) ---\n' + lines.join('\n') + '\n'
 }
-function sjobDownloadLog(x) {
+// v800 (owner, 14 Dec: "take pictures of the track ... in as small a packet as possible ... together with the download of the track log"): the ⬇ Log file also carries the
+// finished track itself, gzip-compressed and written as base64 text at the end of the same .txt. It holds every line the screens draw (Thai, romaji, English, cue,
+// tiles, checks), so the screens can be redrawn from it later; the audio and other embedded data are left out. Decode: sed -n '/^--- TRACK SNAPSHOT/,$p' file | tail -n +2 | base64 -d | gunzip
+const SJOB_TRACK_KEYS = { th: 'tt-tracks', ja: 'tt-ja-tracks', zh: 'tt-zh-tracks', yue: 'tt-yue-tracks' }
+async function sjobTrackSnapshot(x) {
+  try {
+    if (!x || !x.trackId || !SJOB_TRACK_KEYS[x.lang] || typeof CompressionStream === 'undefined') return ''
+    const list = await stGet(SJOB_TRACK_KEYS[x.lang]), t = (Array.isArray(list) ? list : []).find(y => y && String(stTrackId(y)) === String(x.trackId))
+    if (!t) return ''
+    const json = JSON.stringify(t, (k, v) => (k === '_trackTargets' ? undefined : typeof v === 'string' && v.length > 300 && /^data:/.test(v) ? '[data omitted]' : v))
+    const gz = new Uint8Array(await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
+    let bin = ''; for (let i = 0; i < gz.length; i += 8192) bin += String.fromCharCode.apply(null, gz.subarray(i, i + 8192))
+    const b64 = btoa(bin).replace(/.{1,100}/g, '$&\n')
+    return '\n--- TRACK SNAPSHOT (' + (t.pairs ? t.pairs.length : 0) + ' lines, ' + json.length + ' bytes of JSON, ' + gz.length + ' bytes gzipped; gzip + base64) ---\n' + b64
+  } catch (e) { return '' }
+}
+async function sjobDownloadLog(x) {
   const stamp = String(x.finishedAt || x.updatedAt || x.createdAt || new Date().toISOString()).replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')
-  const blob = new Blob([sjobLogText(x)], { type: 'text/plain' }), url = URL.createObjectURL(blob), a = document.createElement('a')
+  const blob = new Blob([sjobLogText(x) + await sjobTrackSnapshot(x)], { type: 'text/plain' }), url = URL.createObjectURL(blob), a = document.createElement('a')
   a.href = url; a.download = 'server-track-log-' + (x.lang || 'x') + '-' + (x.mode || 'daily') + '-' + stamp + '.txt'
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000)
 }

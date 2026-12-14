@@ -16,6 +16,6 @@ T('A3', 'a job with no log still produces a file ("0 lines")', /0 lines/.test(tx
 const panel = SRC.slice(SRC.indexOf('function ServerJobsButton()'), SRC.indexOf('// the button on the scene preview'))
 T('B1', 'running, fresh and finished rows each carry the ⬇ Log button', (panel.match(/sjobDownloadLog\(x\)/g) || []).length === 3, (panel.match(/sjobDownloadLog\(x\)/g) || []).length)
 const dl = SRC.slice(SRC.indexOf('function sjobDownloadLog('), SRC.indexOf('// the header button (after the cost chip)'))
-T('B2', 'the download is a .txt Blob named by language, mode and time', /new Blob\(\[sjobLogText\(x\)\], \{ type: 'text\/plain' \}\)/.test(dl) && /server-track-log-/.test(dl) && /\.txt'/.test(dl))
+T('B2', 'the download is a .txt Blob named by language, mode and time', /new Blob\(\[sjobLogText\(x\) \+ await sjobTrackSnapshot\(x\)\], \{ type: 'text\/plain' \}\)/.test(dl) && /server-track-log-/.test(dl) && /\.txt'/.test(dl))
 console.log(out.join('\n') + '\n\nv793 job log download: ' + (n - fails) + '/' + n + (fails ? ' — ' + fails + ' FAILED' : ' — ALL PASS'))
 process.exit(fails ? 1 : 0)

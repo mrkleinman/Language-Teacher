@@ -282,7 +282,7 @@ async function probe(on) {
     async () => { const A2 = await auditRun(true, tr => { const k = tr.pairs.findIndex(p => p && p.targetId === tr.keywords[9].wordId && p.recallIndex === 1); tr.pairs[k] = { ...tr.pairs[k], _qcInvalid: 'naturalness: QC rejected this sentence' }; return tr })
       const w9 = A2.targets[9].japanese
       return [A2.writes.includes(w9) && !A2.writes.includes(A2.word) && A2.t.integrity.counts.targetPairs === 89, { writes: A2.writes, n: A2.t.integrity.counts.targetPairs }] })
-  await TT('D6', 'a track that carries NO such mark is audited exactly as before, for Thai, Japanese and Mandarin (a word short of a recall: status, reasons, counts, log and lines hashed against v777)',
+  await TT('D6', 'a track that carries NO such mark is audited exactly as before, for Thai (v801: the recovery now moves a wrong-speaker candidate to the needed speaker locally — its hash was re-recorded for that), Japanese and Mandarin (a word short of a recall: status, reasons, counts, log and lines hashed against v777)',
     async () => { const got = { th: await finaliseHash('th'), ja: await finaliseHash('ja'), zh: await finaliseHash('zh') }; return [JSON.stringify(got) === JSON.stringify(REF.fin), { got, want: REF.fin }] })
 
   // ═══ E — COST LIMIT ═══════════════════════════════════════════════════════════════════════════════════════════════════════════

@@ -82,7 +82,7 @@ async function run(opts) {
   {
     const s = SRC.slice(SRC.indexOf('async function thaiServerTrack('), SRC.indexOf('async function thaiServerTrackRun('))
     const r = SRC.slice(SRC.indexOf('async function thaiServerTrackRun('), SRC.indexOf('function thServerStamp('))
-    T('D2', 'the 13.5 minute last-resort save and the normal save both use thServerStamp (topic + mode + target plan) and log the cost', /track = thServerStamp\(track, o\)\s+thServerCostLog\(L\); Q\.log\(L\)\s+return \{ track \}/.test(s) && /track = thServerStamp\(track, o\)/.test(r) && /if \(!run\.late\) \{ thServerCostLog\(L\); if \(Q\) Q\.log\(L\) \}/.test(r))
+    T('D2', 'the 13.5 minute last-resort save and the normal save both use thServerStamp (topic + mode + target plan) and log the cost', /track = thServerStamp\(track, o\)\s+track = thServerSaveTidy\(track, o, L\)\s+thServerCostLog\(L\); Q\.log\(L\)\s+return \{ track \}/.test(s) && /track = thServerStamp\(track, o\)/.test(r) && /if \(!run\.late\) \{ thServerCostLog\(L\); if \(Q\) Q\.log\(L\) \}/.test(r))
     const c = load(path.join(__dirname, 'tt.compiled.js'), { realBelt: true })
     const t = c.thServerStamp({ pairs: [], selectedTargetIds: [1, 2, 3], selectedNewTargetIds: [1] }, { mode: 'daily', topic: { id: 'muay-thai', title: 'Muay Thai', topicSkipped: [9] }, targetPlan: { x: 1 } })
     T('D3', 'thServerStamp: topic id / title / selection mode, revision ids, skipped words, target plan', t.selectionMode === 'topic' && t.topicTitle === 'Muay Thai' && t.trackContext.topicId === 'muay-thai' &&

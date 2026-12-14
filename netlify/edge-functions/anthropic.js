@@ -8,7 +8,7 @@
 //   • refuses to run unless both environment variables are set (never an open relay)
 //   • only the model claude-haiku-5-5; max_tokens capped at 16000; request body ≤ 300 KB
 //   • only these fields are forwarded: model, max_tokens, system, messages (text, as a string or text blocks; a block may carry
-//     cache_control {type:"ephemeral"} for prompt caching, at most 4), adaptive thinking,
+//     cache_control {type:"ephemeral"} for prompt caching, at most 4), adaptive thinking (or thinking disabled, when the app asks for it),
 //     output_config.effort and output_config.format (json_schema). temperature / top_p / top_k / tools / stream are dropped.
 //   • no retries here (maxRetries: 0): the app retries rate limits / overload itself so every attempt is logged and costed
 //   • cross-origin calls are answered only to the origins in LT_ALLOWED_ORIGINS (default https://mrkleinman.github.io, where the app is hosted);
@@ -62,7 +62,11 @@ export function buildParams(body) {
   const messages = body.messages.map((m) => ({ role: m && m.role === "assistant" ? "assistant" : "user", content: textBlocks(m && m.content, budget) }));
   if (messages[0].role !== "user" || messages[messages.length - 1].role !== "user") return { error: "messages must start and end with a user turn" };
   const max = Math.floor(Number(body.max_tokens));
-  const params = { model: body.model, max_tokens: Math.max(1, Math.min(MAX_TOKENS_CEILING, Number.isFinite(max) ? max : 4096)), messages, thinking: { type: "adaptive" } };
+  // v799 (13 Dec): the app asks for thinking OFF on its checking steps (pass / fail verdicts); until now this line forced adaptive thinking on every
+  // request, so those steps thought anyway and thinking (billed as output) was most of a track's cost. "disabled" is passed on; anything else is adaptive.
+  // Haiku 5.5 accepts disabled at effort high or below, and effort here is always low / medium / high.
+  const thinking = body.thinking && body.thinking.type === "disabled" ? { type: "disabled" } : { type: "adaptive" };
+  const params = { model: body.model, max_tokens: Math.max(1, Math.min(MAX_TOKENS_CEILING, Number.isFinite(max) ? max : 4096)), messages, thinking };
   if (typeof system === "string" ? system.trim() : system.length) params.system = system;
   const oc = body.output_config || {};
   params.output_config = { effort: EFFORTS.includes(oc.effort) ? oc.effort : "low" };

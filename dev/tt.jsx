@@ -62891,7 +62891,10 @@ function jaGrammarStageFor(introducedCount) { const k = Math.max(0, introducedCo
 function jaGrammarCharCount(s) { return String(s == null ? '' : s).replace(/[\s\u3000、。，．,.？！?!…・「」『』（）()〜~]/g, '').length }
 const JA_GRAMMAR_CORE = Object.freeze(['wa', 'ga', 'wo', 'ni', 'de', 'no', 'to', 'mo', 'ka', 'ne', 'yo', 'yone', 'da', 'desu', 'plain-present', 'demo', 'dakara'])
 const JA_GRAMMAR_CORE_POLITE = Object.freeze(['masu'])
-function jaGrammarCoreIds(register) { return canonicalJapaneseSpeechStyle(register) === 'polite' ? JA_GRAMMAR_CORE.concat(JA_GRAMMAR_CORE_POLITE) : JA_GRAMMAR_CORE.slice() }
+// v802 switch: 'tt-ja-noq' = 'off' (this device) puts the v801 questions back (no の？ rule, の？ is an ordinary taught point again); the test harness sets it off unless a test asks for it (opts.noQuestion)
+function jaNoQuestionOn() { try { return typeof localStorage === 'undefined' || localStorage.getItem('tt-ja-noq') !== 'off' } catch (e) { return true } }
+const JA_GRAMMAR_CORE_CASUAL = Object.freeze(['no-question'])      // v802: a casual yes/no question without a question word ends in の？ (来るの？) — free from day one, never counted, in every casual / natural track
+function jaGrammarCoreIds(register) { return canonicalJapaneseSpeechStyle(register) === 'polite' ? JA_GRAMMAR_CORE.concat(JA_GRAMMAR_CORE_POLITE) : (jaNoQuestionOn() ? JA_GRAMMAR_CORE.concat(JA_GRAMMAR_CORE_CASUAL) : JA_GRAMMAR_CORE.slice()) }
 // the curriculum entries the learner has been introduced to (a progress record with introducedAt), in curriculum order
 function jaGrammarIntroducedIds(store) {
   const out = []
@@ -63450,7 +63453,7 @@ function jaGrammarGatePromptBlock(gate) {
   if (!gate || (!gate.gate && !gate.stage)) return ''
   const lab = id => { const e = jaGrammarEntryById(id); return e ? jaGrammarShownLabel(e) + (jaGrammarShownMeaning(e) ? ' (' + jaGrammarShownMeaning(e) + ')' : '') : id }
   const core = new Set(gate.coreIds || []), carriedNew = new Set((gate.stillNewIds || [])), taught = (gate.introducedIds || []).filter(id => !core.has(id) && !carriedNew.has(id))
-  const free = JA_GATE_FREE_TEXT + ((gate.coreIds || []).includes('masu') ? ' · 〜ます verbs (polite speech)' : '')
+  const free = JA_GATE_FREE_TEXT + ((gate.coreIds || []).includes('masu') ? ' · 〜ます verbs (polite speech)' : '') + ((gate.coreIds || []).includes('no-question') ? ' · 〜の？ at the end of a casual yes/no question (来るの？ 好きなの？)' : '')
   const L = []
   if (gate.gate) {
     L.push('GRAMMAR FOR THIS LEARNER — use ONLY this grammar. A point that is not listed here is NOT allowed yet, even when it is correct Japanese and even when the speech style above suggests it; if an idea needs one, choose a simpler idea.')
@@ -64574,13 +64577,15 @@ function parseJaRecallReply(raw) {
 const JA_RECALL_POLICY_GRAMMAR = 'Particles, the copula and normal inflection of allowed words are free. If an idea needs another word, choose a simpler idea.'
 // v774: with a gate the grammar is the list in the user message — nothing is free beyond it
 const JA_GATE_SYSTEM_GRAMMAR = 'GRAMMAR is limited to the list under "GRAMMAR FOR THIS LEARNER" in the next message: nothing else is free, not even normal inflection of allowed words. If an idea needs another word or grammar point, choose a simpler idea.\n'
+const JA_NO_QUESTION_TEXT = 'QUESTIONS: in casual speech a yes/no question that has no question word (何 どこ いつ なぜ どれ どう いくら 誰 …) ends in の？ rather than a bare rising verb: 来るの？ 食べるの？ 忙しいの？ 好きなの？ (a noun or な-adjective takes なの？). Questions with a question word stay as they are; in polite speech use か. PRONOUNS: when 私 あなた 彼 彼女 are in ALLOWED CONTENT, use one of them in a recall where a real speaker would say it (a contrast, a question, a first mention).\n'
+function jaNoQuestionRule() { return jaNoQuestionOn() ? JA_NO_QUESTION_TEXT : '' }
 const JA_RECALL_POLICY =
   'LANGUAGE: Japanese. Write ONE sentence a real person would say, for a learner doing productive recall.\n' +
   'CLOSED VOCABULARY: content words (nouns, verbs, adjectives, lexical adverbs, times, places) MUST come from ALLOWED CONTENT. ' +
   JA_RECALL_POLICY_GRAMMAR + '\n' +
   'Fields: englishMeaning = what the sentence means; englishCue = an instruction a learner can act on without seeing the Japanese ' +
   '(never quote Japanese or romaji); reading = kana for the sentence as written; romaji = Hepburn, spaced by word, matching the reading; ' +
-  'segments = every word in order with surface, lemma (dictionary form), reading, romaji, english, type ("content" or "grammar").'
+  'segments = every word in order with surface, lemma (dictionary form), reading, romaji, english, type ("content" or "grammar").' + (jaNoQuestionOn() ? '\n' + JA_NO_QUESTION_TEXT.replace(/\n$/, '') : '')
 function buildJapaneseRecallPrompt(target, recallIndex, inv, vocab, registerId, o) {
   const c = o || {}
   const range = japaneseUnitRange(vocab)
@@ -66111,7 +66116,7 @@ function buildJapaneseGroupPrompt(target, slots, inv, vocab, registerId, o) {
     'Fields per recall: englishMeaning = what the sentence means; englishCue = an instruction a learner can act on without seeing the Japanese ' +
     '(never quote Japanese or romaji' + (cueClarityOn() ? '; ' + DAILY_CUE_CONTRACT.replace(/^prompt = /, '') : '') + '); reading = kana for the sentence as written; romaji = Hepburn, spaced by word, matching the reading; ' +
     'segments = every word in order with surface, lemma (dictionary form), reading, romaji, english, type ("content" or "grammar").\n' +
-    japaneseRegisterContract(registerId) + '\n' +
+    japaneseRegisterContract(registerId) + '\n' + jaNoQuestionRule() +
     'REGISTER CHECK before you answer: every sentence must fit the register above (for example no plain form + です, and no です/ます where the register forbids them).'
   const failures = slots.filter(s => s.lastFailure)
   const user =

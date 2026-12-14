@@ -6,8 +6,9 @@ function load(file, opts = {}) {
   // v787: the online copy and server tracks (Dec 2026) are off in the harness unless a test asks for them (opts.cloud), so screens and
   // prompts pinned to earlier versions are compared without the server button / jobs strip. 'tt-cloud-on' = 'off' is the app's own switch for this.
   if (!opts.cloud) store.set('tt-cloud-on', 'off')
+  if (!opts.noQuestion) store.set('tt-ja-noq', 'off')     // v802: the の？ question rule is off in the harness unless a test asks for it, so prompts pinned to earlier versions still compare
   const localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)),
-    removeItem: k => store.delete(k), clear: () => { store.clear(); if (!opts.cloud) store.set('tt-cloud-on', 'off') },   // v787: a cleared store keeps the server features off (see above)
+    removeItem: k => store.delete(k), clear: () => { store.clear(); if (!opts.cloud) store.set('tt-cloud-on', 'off'); if (!opts.noQuestion) store.set('tt-ja-noq', 'off') },   // v787: a cleared store keeps the server features off (see above)
     key: i => [...store.keys()][i], get length() { return store.size } }
   const noop = () => {}
   const React = opts.React || { createElement: () => null, Fragment: 'F', useState: v => [typeof v === 'function' ? v() : v, noop],

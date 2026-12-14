@@ -17236,6 +17236,9 @@ async function thaiServerTrack(o) {
     track = thServerStamp(track, o)
     thServerCostLog(L); Q.log(L)
     return { track }
+  } catch (e) {
+    thServerCostLog(L); Q.log(L)    // v800: a run that fails still reports what it cost and how far it got
+    throw e
   } finally {
     clearTimeout(timer)
     // after a last-resort save the unfinished work skips every optional step that is left; after a normal finish the phone path is restored
@@ -20657,6 +20660,7 @@ function anthropicCostUsd(model, usage) {
   return (usage.inputUncached * pin + usage.cached * pin * pr.cacheRead + usage.cacheWrite * pin * pr.cacheWrite + usage.output * pout) / 1e6
 }
 // ── errors: what the learner sees, and what may be retried ──────────────────────────────────────────────────────────────
+const ANTHROPIC_FORBIDDEN_BACKOFF_MS = [10000, 25000]   // v800: a bodyless 403 waits longer than a 429 before the next try
 function anthropicError(status, type, message) {
   const t = String(type || ''), m = String(message || '')
   let text = m, fatal = null
@@ -20668,6 +20672,9 @@ function anthropicError(status, type, message) {
   else if ((status === 401 || status === 403) && !t) { text = 'CLAUDE HAIKU UNAVAILABLE: the server at ' + anthropicServerUrl() + ' refused the request (HTTP ' + status + ') — on Google Cloud, allow unauthenticated invocations'; fatal = 'SERVER_REFUSED' }
   else if (t === 'authentication_error' || status === 401) { text = 'CLAUDE HAIKU UNAVAILABLE: Anthropic rejected the server\'s API key (' + m + ')'; fatal = 'AUTH' }
   else if (t === 'billing_error' || status === 402 || /credit balance|billing/i.test(m)) { text = 'CLAUDE HAIKU UNAVAILABLE: Anthropic billing / credit problem (' + m + ')'; fatal = 'CREDITS_DEPLETED' }
+  // v800 (live v799 log, 14 Dec 9:33 AM: 28 targets written in 2.5 minutes, then ONE "403 status code (no body)" ended the run): a real permission error carries a JSON body
+  // with type permission_error; a 403 with no body at all is the front door in front of the API refusing one request (a burst), so it is retried like a 429, not treated as "the key may not use this model"
+  else if (status === 403 && t === 'api_error' && /\(no body\)/i.test(m)) { text = 'CLAUDE HAIKU REFUSED ONE REQUEST (HTTP 403 with no body, treated as temporary: ' + m + ')' }
   else if (t === 'permission_error' || status === 403) { text = 'CLAUDE HAIKU UNAVAILABLE: the Anthropic key may not use this model (' + m + ')'; fatal = 'PERMISSION' }
   else if (t === 'not_found_error') { text = 'CLAUDE HAIKU UNAVAILABLE: model not available to this Anthropic account (' + m + ')'; fatal = 'MODEL_NOT_FOUND' }
   else if (t === 'track_limit') { text = 'CLAUDE HAIKU TRACK LIMIT REACHED: ' + m; fatal = 'TRACK_LIMIT' }
@@ -20755,7 +20762,7 @@ async function anthropicRequest({ model, messages, maxTokens, signal, stage, jso
       const err = anthropicError(status, er.type, er.message || ('HTTP ' + status))
       aiRecordEnd(row, { http: status, ok: false, error: String(err.message).slice(0, 200) })
       if (err.fatalProvider) { AI_ANTHROPIC_LATCH.set(runId, err); throw err }
-      if (anthropicRetryable(status, er.type) && attempt < ANTHROPIC_CONFIG.maxAttempts) { why = 'retry after HTTP ' + status + (er.type ? ' ' + er.type : ''); await appSleep(ANTHROPIC_CONFIG.backoffMs[attempt - 1] || 5000); continue }
+      if (anthropicRetryable(status, er.type) && attempt < ANTHROPIC_CONFIG.maxAttempts) { why = 'retry after HTTP ' + status + (er.type ? ' ' + er.type : ''); await appSleep(status === 403 ? ANTHROPIC_FORBIDDEN_BACKOFF_MS[attempt - 1] || 25000 : ANTHROPIC_CONFIG.backoffMs[attempt - 1] || 5000); continue }
       throw err
     }
     const out = anthropicReplyText(data, req.wrapped)

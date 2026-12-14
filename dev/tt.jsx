@@ -17292,6 +17292,8 @@ function thServerSaveTidy(track, o, L) {
   return track
 }
 function thServerStamp(track, o) {
+  // v802 — the saved track carries what its run cost (owner, 14 Dec: the track export said "AI USAGE: not recorded"; the phone path stamps aiUsage, the server path never did)
+  try { const runId = AI_CTX.runId; if (runId) { const sum = aiUsageSummary(runId); if (sum && sum.total) { track.aiUsage = { ...sum, ranked: (sum.ranked || []).slice(0, 12) }; track.generationModel = track.generationModel || aiRunGenModel(runId) } } } catch (e) {}
   if (o.targetPlan) track.targetPlan = o.targetPlan
   if (o.cheapWriter) track.writerThinking = 'off'
   track = stampTrackMode(track, o.mode === 'revision' ? 'revision' : 'daily', []) || track

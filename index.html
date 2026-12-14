@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v800"/>
+<meta name="app-version" content="v801"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v800';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v800').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v801';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v801').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -17239,6 +17239,11 @@ function CloudSyncCard() {
 // coherence, pronunciation) had no budget and ran past 15 minutes. Every optional final step now checks finalAt, and a run still going at
 // hardAt saves the newest checkpoint of its track instead of being stopped with nothing.
 let TH_SERVER_RUN = null
+// v801 — a server run is never cut off by the per-track request / cost limit (owner, 14 Dec: "don't cut it cause it overspent, fix it later, let it run first"):
+// the limit still guards the phone path; on the server the 15 minute time budget is the safety, and the run notes when it passed the limit (💸 line in the log).
+let AI_SERVER_JOBS = 0
+const AI_LIMIT_PASSED = new Map()
+async function aiServerJob(fn) { AI_SERVER_JOBS++; try { return await fn() } finally { AI_SERVER_JOBS-- } }
 const TH_SERVER_BUDGET = { qcMin: 11, finalMin: 12, hardMin: 13.5 }
 function thServerLeft(key) { const r = TH_SERVER_RUN; return r && r[key] ? r[key] - Date.now() : Infinity }
 function thServerConc() { return TH_SERVER_RUN && TH_SERVER_RUN.concurrency > 1 ? TH_SERVER_RUN.concurrency : 1 }
@@ -17249,7 +17254,8 @@ async function thPool(items, n, fn) {
   await Promise.all(Array.from({ length: Math.max(1, Math.min(n, items.length)) }, async () => { for (;;) { const k = next++; if (k >= items.length) return; out[k] = await fn(items[k], k) } }))
   return out
 }
-async function thaiServerTrack(o) {
+async function thaiServerTrack(o) { return aiServerJob(() => thaiServerTrackMain(o)) }
+async function thaiServerTrackMain(o) {
   const Q = thServerQualityTally()
   const L = m => { Q.add(m); (o.L || (() => {}))(m) }
   const t0 = Date.now(), B = o.budget || TH_SERVER_BUDGET
@@ -17270,6 +17276,7 @@ async function thaiServerTrack(o) {
     // a copy taken NOW: the unfinished work keeps running until the platform stops it and must not change what is saved
     let track = { ...JSON.parse(JSON.stringify(cp.track, (k, v) => (k === '_trackTargets' ? undefined : v))), finalTrack: false, serverTimeSaved: cp.stage }
     track = thServerStamp(track, o)
+    track = thServerSaveTidy(track, o, L)
     thServerCostLog(L); Q.log(L)
     return { track }
   } catch (e) {
@@ -17306,6 +17313,20 @@ async function thaiServerTrackRun(o, L, run, Q) {
 }
 // v799 — what the Thai screen adds to a track at save, applied to EVERY server save (owner, 13 Dec: a Muay Thai topic track showed as a plain Daily Track:
 // the 13.5 minute last-resort save in v797 stamped the mode but not the topic). Target plan, Daily / Revision mode, and the topic provenance.
+// v801 — the 13.5 minute emergency save skips the pronunciation step, so the saved Muay Thai track had no romaji on ~85 of 104 lines and two lines with a blank
+// English / cue (owner, 13 Dec export). Before saving: fill the romaji from the lexicon (local, no request) and leave out a spoken line that has no English or no cue.
+function thServerSaveTidy(track, o, L) {
+  try {
+    const pairs = Array.isArray(track.pairs) ? track.pairs : []
+    const keep = pairs.filter(p => !p || !/[\u0E00-\u0E7F]/.test(p.thai || '') || (String(p.english || '').trim() && String(p.prompt || '').trim()))
+    if (keep.length !== pairs.length) L('🧹 EMERGENCY_SAVE: left out ' + (pairs.length - keep.length) + ' line(s) with no English or no cue')
+    const before = keep.filter(p => p && p.thai && !String(p.phonetic || '').trim()).length
+    track.pairs = finaliseThaiTrackPhonetics(keep, buildThaiPhoneticLexicon(o.vocab))
+    const after = track.pairs.filter(p => p && p.thai && !String(p.phonetic || '').trim()).length
+    if (before) L('🧹 EMERGENCY_SAVE: romaji filled locally on ' + (before - after) + ' of ' + before + ' line(s) that had none')
+  } catch (e) { L('🧹 EMERGENCY_SAVE: tidy skipped (' + (e && e.message || e) + ')') }
+  return track
+}
 function thServerStamp(track, o) {
   if (o.targetPlan) track.targetPlan = o.targetPlan
   if (o.cheapWriter) track.writerThinking = 'off'
@@ -17356,6 +17377,8 @@ function thServerCostLog(L) {
     const k = x => x >= 1000 ? Math.round(x / 1000) + 'k' : String(x)
     const line = (name, b) => name + ': ' + b.n + ' req · in ' + k(b.inp) + (b.cached ? ' (cached ' + k(b.cached) + ')' : '') + ' · out ' + k(b.out) + (b.think ? ' (thinking ' + k(b.think) + ')' : '') +
       ' · US$' + b.cost.toFixed(4) + ' (S$' + (b.cost * AI_USD_TO_SGD).toFixed(3) + ')'
+    const lp = AI_LIMIT_PASSED.get(runId)
+    if (lp) L('💸 COST_LIMIT_PASSED: the per-track limit (US$' + AI_GEN_PREF.limitUsd + ' / ' + AI_GEN_PREF.limitRequests + ' requests) was passed at ' + lp.requests + ' requests / US$' + lp.costUsd.toFixed(4) + '; the run carried on (server runs are not cut off by it)')
     L('💰 COST ' + line('total', T))
     ;[...by.entries()].sort((a, b) => b[1].cost - a[1].cost).slice(0, 12).forEach(([name, b]) => L('💰   ' + line(name, b) + ' · ' + Math.round(100 * b.cost / (T.cost || 1)) + '%'))
   } catch (e) {}
@@ -17375,7 +17398,8 @@ async function jazhServerFinish(lang, track, o, runId) {
   const held = unreviewedHoldVocab(o.vocab, o.tracks || [], lang)
   return stampTrackMode(isRev ? track : jazhAttachFramingWords(track, held, lang), o.trackMode, o.targets) || track
 }
-async function jaServerTrack(o) {
+async function jaServerTrack(o) { return aiServerJob(() => jaServerTrackMain(o)) }
+async function jaServerTrackMain(o) {
   o = { ...o, vocab: unreviewedHoldVocab(o.vocab, o.tracks || [], 'ja') }      // the screens generate from the held list (the words of an unreviewed track marked)
   const L = o.L || (() => {}), runId = aiBeginRun('ja-track'), trackMode = o.trackMode || 'daily'
   if (o.useGen2) {
@@ -17390,7 +17414,8 @@ async function jaServerTrack(o) {
   const held = unreviewedHoldVocab(o.vocab, o.tracks || [], 'ja')
   return { track: stampTrackMode(isRev ? out.track : jazhAttachFramingWords(out.track, held, 'ja'), trackMode, o.targets) || out.track, runId }
 }
-async function zhServerTrack(o) {
+async function zhServerTrack(o) { return aiServerJob(() => zhServerTrackMain(o)) }
+async function zhServerTrackMain(o) {
   o = { ...o, vocab: unreviewedHoldVocab(o.vocab, o.tracks || [], 'zh') }      // the screens generate from the held list (the words of an unreviewed track marked)
   const L = o.L || (() => {}), runId = aiBeginRun('zh-track'), trackMode = o.trackMode || 'daily', targets = o.targets
   if (o.useGen2) {
@@ -20740,7 +20765,9 @@ async function anthropicRequest({ model, messages, maxTokens, signal, stage, jso
   // per-track ceiling and request limit — checked BEFORE every request with the worst case of this one
   const spent = aiRunSpend(runId, 'anthropic'), pr = ANTHROPIC_PRICE_USD_PER_MTOK[model]
   const worst = pr ? (aiEstimateTokens(_promptText) * 1.3 * pr.in + req.body.max_tokens * pr.out) / 1e6 : 0
-  if (spent.requests >= AI_GEN_PREF.limitRequests || spent.costUsd + worst > AI_GEN_PREF.limitUsd) {
+  if ((spent.requests >= AI_GEN_PREF.limitRequests || spent.costUsd + worst > AI_GEN_PREF.limitUsd) && AI_SERVER_JOBS > 0) {
+    if (!AI_LIMIT_PASSED.has(runId)) AI_LIMIT_PASSED.set(runId, { requests: spent.requests, costUsd: spent.costUsd })      // noted once; the server run carries on (its time budget is the safety)
+  } else if (spent.requests >= AI_GEN_PREF.limitRequests || spent.costUsd + worst > AI_GEN_PREF.limitUsd) {
     const err = anthropicError(0, 'track_limit', 'US$' + spent.costUsd.toFixed(4) + ' and ' + spent.requests + ' Haiku request(s) used of US$' + AI_GEN_PREF.limitUsd + ' / ' + AI_GEN_PREF.limitRequests + ' for this track (Settings → AI Generation Model). The draft is kept.')
     AI_ANTHROPIC_LATCH.set(runId, err)
     notSent('TRACK_LIMIT (not sent)', err)
@@ -37380,6 +37407,13 @@ async function _thRecoverTargetPairs(kw, need, ctx) {
       _source: 'quota-recovery:' + kw.thai, _pairKey: 'th-' + kw.wordId + '-q' + (c.round || 1) + '-' + (k + 1) + '-s' + st.strategyIndex + '-n' + (++_thQuotaKeySeq),
       sceneId: (c.coherenceRepair && c.coherenceRepair.sceneId) || (_lp && _lp.sceneId) || null, scenePurpose: (_lp && _lp.purpose) || null }
   })
+  // v801 — a line with the wrong speaker for its turn (SPEAKER_TURN: 6 rejections in the 14 Dec log, each a paid rewrite) is turned into the right speaker's line locally
+  // (first-person word, final particle, cue pronouns: thaiSwapSpeakerLine) — only a line that already contains the target; the same gates below still judge the result
+  if (_needSp && slots.length === 1) {
+    let _swapped = 0
+    cands = cands.map(x => { if (x.speaker === _needSp || !thaiTargetPresent(x.thai, kw.thai, c.vocab)) return x; _swapped++; const y = thaiSwapSpeakerLine(x, _needSp); return { ...y, recallRole: _needSp === 'A' ? 'alternative' : 'response-with-target' } })
+    if (_swapped) log && log('  🔁 SPEAKER_TURN_LOCAL_FIX ' + kw.thai + ': ' + _swapped + ' candidate(s) moved to speaker ' + _needSp + ' without a new request')
+  }
   // deterministic gates first (target presence, script, speaker, markup, template, time)
   const _tpKept = []   // v683: candidates of THIS batch are compared with each other too (live: ผมสามารถไปได้ครับ / ฉันสามารถไปได้ค่ะ)
   const _v706Kept = new Set()

@@ -9,7 +9,7 @@ function load(file, opts = {}) {
   if (!opts.noQuestion) store.set('tt-ja-noq', 'off')     // v802: the の？ question rule is off in the harness unless a test asks for it, so prompts pinned to earlier versions still compare
   const localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)),
     removeItem: k => store.delete(k), clear: () => { store.clear(); if (!opts.cloud) store.set('tt-cloud-on', 'off'); if (!opts.noQuestion) store.set('tt-ja-noq', 'off') },   // v787: a cleared store keeps the server features off (see above)
-    key: i => [...store.keys()][i], get length() { return store.size } }
+    key: i => [...store.keys()].filter(k => k !== 'tt-ja-noq')[i], get length() { return [...store.keys()].filter(k => k !== 'tt-ja-noq').length } }     // v803: the harness's own switch key is not a key the app wrote, so a suite that lists the stored keys never sees it
   const noop = () => {}
   const React = opts.React || { createElement: () => null, Fragment: 'F', useState: v => [typeof v === 'function' ? v() : v, noop],
     useEffect: noop, useCallback: f => f, useRef: v => ({ current: v }), useMemo: f => f(), Component: class {} }

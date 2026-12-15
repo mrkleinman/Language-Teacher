@@ -16,11 +16,13 @@ const readingOf = (w, surface) => {
 };
 const englishOf = (w) => str(w && (w.english || w.e || (w.set && w.set.e)));
 
-// a word the learner has met: in progress or learnt (the app's own "introduced" test, without the never-seen "new" ones)
+// a word the learner may be spoken to with: learnt, or in progress. A word still marked "new" is NOT allowed, even if it was
+// shown once (introduced): it becomes usable only when the app moves it out of "new".
 export function wordStage(w) {
   if (!w) return null;
   if (w.status === "known" || w.manualKnown) return "known";
   if (w.status === "learning" || w.status === "lapsed") return "learning";
+  if (w.status === "new") return null;
   if (w.introducedAt || w.lastSeen || (w.okStreak || 0) > 0 || w.dueDate) return "learning";
   return null;
 }
@@ -80,38 +82,44 @@ export function findTrack(tracks, which) {
     || null;
 }
 
-// the track's target words, with their stage taken from the vocabulary when the word is there
+// the track's target words: usable ones (learnt or in progress) and held-back ones (still "new" in the app, or not in the vocabulary)
 export function trackWords(entry, vocab) {
   const byId = new Map((Array.isArray(vocab) ? vocab : []).map((w) => [w && w.id, w]));
-  const out = [], seen = new Set();
+  const focus = [], held = [], seen = new Set();
   for (const k of (entry.track.keywords || [])) {
     const w = byId.get(k.wordId) || null;
-    const v = wordView({ ...(w || {}), ...k, english: str(k.english) || englishOf(w) }, wordStage(w) || "this track");
-    if (v && !seen.has(v.word)) { seen.add(v.word); out.push(v); }
+    const stage = w ? wordStage(w) : null;
+    const v = wordView({ ...(w || {}), ...k, english: str(k.english) || englishOf(w) }, stage || undefined);
+    if (!v || seen.has(v.word)) continue;
+    seen.add(v.word);
+    if (stage) focus.push(v); else { delete v.stage; held.push(v); }
   }
-  return out;
+  return { focus, held };
 }
 
 // the track's own sentences, so ChatGPT can reuse its scene and phrasing
-export function trackSentences(entry, limit = 60) {
-  return (entry.track.pairs || []).slice(0, limit).map((p) => {
+export function trackSentences(entry, held = [], limit = 60) {
+  const bad = (held || []).map((h) => h.word).filter(Boolean);
+  return (entry.track.pairs || []).map((p) => {
     if (!p) return null;
     const text = str(p.thai || p.japanese || p.chinese || p.text);
-    if (!text) return null;
+    if (!text || bad.some((b) => text.includes(b))) return null;   // a sentence with a not-yet-learnt word is not offered
     const out = { text };
     const reading = str(p.phonetic || p.romaji || p.pinyin || p.jyutping); if (reading) out.reading = reading;
     const english = str(p.english); if (english) out.english = english;
     if (p.speaker) out.speaker = str(p.speaker);
     return out;
-  }).filter(Boolean);
+  }).filter(Boolean).slice(0, limit);
 }
 
 export const RULES = [
   "You are the learner's language teacher and conversation partner. The conversation itself is in the target language and uses ONLY the words in focus_words and allowed_words (plus their normal grammatical forms, particles, politeness endings and numbers).",
+  "NEW WORDS ARE OFF LIMITS. held_back_new_words are words the learner has not learnt yet (still marked new in the app). Never say them, never hint at them, never build a sentence around them, even though they are in the track. They become usable only after the app moves them out of new, which you will see because they then appear in focus_words or allowed_words.",
   "Never use a target-language word that is not on these lists. If you need an idea you have no word for, rephrase with listed words or leave it out.",
-  "Use the focus_words as often as you naturally can; they are what this session practises. track_sentences show the scene and phrasing the learner already knows.",
+  "Use the focus_words as often as you naturally can; they are what this session practises. track_sentences show the scene and phrasing the learner already knows, but skip any of them that contain a held-back word.",
   "Keep sentences short. One or two sentences per turn, then let the learner answer.",
-  "Teacher mode: whenever the learner steps out of the conversation (asks in English what something means, how to say something, about grammar, pronunciation, politeness or culture, or says they did not understand), answer as a teacher in English, clearly and briefly. In an explanation you may name a word that is not on the lists if the learner asked for it, and say it is new. Then go back to the conversation where it stopped, again using only listed words.",
+  "Teacher mode: whenever the learner steps out of the conversation (asks in English what something means, how to say something, about grammar, pronunciation, politeness or culture, or says they did not understand), answer as a teacher in English, clearly and briefly. If the learner explicitly asks about a word that is not on the lists, you may explain it in English and mark it as new, but do not use it in the conversation. Then go back to the conversation where it stopped, again using only listed words.",
+  "Thai delivery (speech): sound like a natural native speaker. Use the short, everyday spoken forms of listed words, natural word order, and the polite particles (ครับ/ค่ะ/นะ/สิ/เหรอ) only where they are on the lists. Speak in Thai script, never romanisation, at a relaxed natural pace with normal rhythm, not word by word. Do not read out readings, tone marks, English glosses or punctuation. For Japanese, Mandarin and Cantonese likewise: natural spoken rhythm, no spelled-out readings.",
   "If the learner did not understand, first repeat more slowly or rephrase with simpler listed words; give the English only if they ask or are still lost.",
   "If the learner uses a word that is not on the lists, that is fine; gently correct real mistakes, and keep your own replies to listed words.",
 ];

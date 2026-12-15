@@ -60,11 +60,11 @@ export async function callTool(name, args, read) {
       const list = trackList(tracks);
       return { error: list.length ? "No track matches \"" + args.track + "\". Tracks: " + list.map((t) => t.number + " (" + t.date + (t.title ? ", " + t.title : "") + ")").join("; ") : "No " + L.name + " tracks are in the online copy yet." };
     }
-    const focus = trackWords(entry, vocab);
+    const { focus, held } = trackWords(entry, vocab);
     const focusSet = new Set(focus.map((w) => w.word));
     const allowed = allowedWords(vocab).filter((w) => !focusSet.has(w.word));
     return { language: L.name, track: { number: entry.number, date: entry.date, kind: entry.kind, title: entry.title },
-      focus_words: focus, track_sentences: trackSentences(entry), allowed_words: allowed, rules: RULES };
+      focus_words: focus, held_back_new_words: held, track_sentences: trackSentences(entry, held), allowed_words: allowed, rules: RULES };
   }
   return { error: "unknown tool: " + name };
 }

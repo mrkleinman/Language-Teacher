@@ -2,7 +2,7 @@
 rem Updates the app code, rebuilds the engine, and runs the server. Keeps it running if it stops.
 cd /d "%~dp0.."
 :loop
-git pull --ff-only origin main
+git pull --ff-only
 call npm ci --no-audit --no-fund
 node tools/build-engine.mjs
 node --import ./server/register.mjs server/index.mjs

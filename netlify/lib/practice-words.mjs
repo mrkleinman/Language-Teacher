@@ -48,6 +48,52 @@ export function allowedWords(vocab) {
   return out;
 }
 
+// today's date (YYYY-MM-DD) where the learner lives, so "overdue" matches what the app shows
+export function todayIso(now = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: process.env.LT_TIMEZONE || "Asia/Singapore", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+const daysBetween = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000);
+const compact = (v) => v.word + (v.reading ? " [" + v.reading + "]" : "") + (v.english ? " = " + v.english : "");
+
+// Every usable word in one of four tiers (a word is in exactly one):
+//   focus    : this track's usable targets (the session's main subject; days_overdue is added where one is due)
+//   overdue  : learnt or learning, review date today or earlier, not a track target (most overdue first)
+//   learning : in progress, not yet due
+//   known    : learnt, not due (the wider vocabulary, to be woven in)
+// Words still marked "new" are never in any tier.
+export function tiers(vocab, focusWords, today) {
+  const focusSet = new Set((focusWords || []).map((w) => w.word));
+  const dueOf = new Map(), overdue = [], learning = [], known = [], seen = new Set();
+  for (const w of Array.isArray(vocab) ? vocab : []) {
+    const stage = wordStage(w); if (!stage) continue;
+    const v = wordView(w, stage); if (!v || seen.has(v.word)) continue;
+    seen.add(v.word);
+    const due = str(w.dueDate).slice(0, 10), isDue = !!due && due <= today;
+    if (isDue) v.days_overdue = daysBetween(due, today);
+    if (focusSet.has(v.word)) { if (isDue) dueOf.set(v.word, v.days_overdue); continue; }
+    if (isDue) overdue.push(v); else if (stage === "learning") learning.push(v); else known.push(v);
+  }
+  overdue.sort((a, b) => b.days_overdue - a.days_overdue);
+  const focus = (focusWords || []).map((v) => (dueOf.has(v.word) ? { ...v, days_overdue: dueOf.get(v.word) } : v));
+  return { focus, overdue, learning, known };
+}
+
+// ready-made rounds: each starts with some of the track's words, supported by overdue, learning and known words, so one session
+// stays on the track but covers much more vocabulary
+export function rounds(t, size = 8, count = 12) {
+  const pools = [t.focus.slice(), t.overdue.slice(), t.learning.slice(), t.known.slice()];
+  const share = [3, 2, 2, 1];   // per round (any shortfall is filled from the next pool)
+  const out = [];
+  for (let r = 0; r < count; r++) {
+    const round = [];
+    pools.forEach((pool, i) => { for (let k = 0; k < share[i] && pool.length; k++) round.push(pool.shift()); });
+    for (const pool of pools) while (round.length < size && pool.length) round.push(pool.shift());
+    if (!round.length) break;
+    out.push(round.map(compact));
+  }
+  return out;
+}
+
 const trackKey = (t) => str(t && (t.id != null ? t.id : t.createdAt || ((t.date || "") + ":" + ((t.pairs && t.pairs.length) || 0))));
 const sceneTitle = (t) => {
   const s = t && t.scene;
@@ -113,13 +159,16 @@ export function trackSentences(entry, held = [], limit = 60) {
 }
 
 export const RULES = [
-  "You are the learner's language teacher and conversation partner. The conversation itself is in the target language and uses ONLY the words in focus_words and allowed_words (plus their normal grammatical forms, particles, politeness endings and numbers).",
-  "NEW WORDS ARE OFF LIMITS. held_back_new_words are words the learner has not learnt yet (still marked new in the app). Never say them, never hint at them, never build a sentence around them, even though they are in the track. They become usable only after the app moves them out of new, which you will see because they then appear in focus_words or allowed_words.",
+  "You are the learner's language teacher and conversation partner. Speak the target language using ONLY words in focus_words, overdue_words, learning_words and known_words (plus their normal grammatical forms, particles, politeness endings, counters and numbers).",
+  "NEW WORDS ARE OFF LIMITS. held_back_new_words are words the learner has not learnt yet (still marked new in the app). Never say them, hint at them or build a sentence around them, and skip any track sentence that contains one. They become usable only when the app moves them out of new, which you will see because they then appear in the tiers.",
   "Never use a target-language word that is not on these lists. If you need an idea you have no word for, rephrase with listed words or leave it out.",
-  "Use the focus_words as often as you naturally can; they are what this session practises. track_sentences show the scene and phrasing the learner already knows, but skip any of them that contain a held-back word.",
+  "FOCUS: this session is about the current track's focus_words. Keep the conversation on them and bring each one up in natural, different sentences. Support them with overdue_words first, then learning_words, then known_words, so the talk stays varied. rounds gives ready-made word groups (track words plus supporting words) to work through in order.",
+  "NO LOOPING: when the learner uses a focus word correctly, move on at once. Do not ask the same or a near-identical question again, and do not reuse a word in the same frame twice in a row. Come back to it later in a different context (new scene, speaker or question type). Once the focus words are all secure (each answered correctly in two different contexts), widen the conversation to overdue and learning words, still in new scenarios.",
+  "VARIETY: start from the track's scene, then change the angle often (place, time, speaker role, question type) using the words you are weaving in. Follow the learner's answers and build on what they said instead of running a fixed script.",
+  "COVERAGE: use as many different listed words as you can without losing comprehension. Keep every sentence understandable from the listed words alone. Mix in at most one or two less-practised words per turn, and make the meaning clear from context.",
   "Keep sentences short. One or two sentences per turn, then let the learner answer.",
-  "Teacher mode: whenever the learner steps out of the conversation (asks in English what something means, how to say something, about grammar, pronunciation, politeness or culture, or says they did not understand), answer as a teacher in English, clearly and briefly. If the learner explicitly asks about a word that is not on the lists, you may explain it in English and mark it as new, but do not use it in the conversation. Then go back to the conversation where it stopped, again using only listed words.",
-  "Thai delivery (speech): sound like a natural native speaker. Use the short, everyday spoken forms of listed words, natural word order, and the polite particles (ครับ/ค่ะ/นะ/สิ/เหรอ) only where they are on the lists. Speak in Thai script, never romanisation, at a relaxed natural pace with normal rhythm, not word by word. Do not read out readings, tone marks, English glosses or punctuation. For Japanese, Mandarin and Cantonese likewise: natural spoken rhythm, no spelled-out readings.",
+  "SPEED AND DELIVERY: speak at about 80% of normal conversational speed, with natural pauses between phrases, never rushed or word by word. Sound like a native speaker chatting: short everyday spoken forms, natural word order, the polite particles only where they are on the lists, native script only. Do not read out readings, tone marks, English glosses or punctuation.",
+  "Teacher mode: whenever the learner steps out of the conversation (asks in English what something means, how to say something, about grammar, pronunciation, politeness or culture, or says they did not understand), answer as a teacher in English, clearly and briefly. If the learner explicitly asks about a word that is not on the lists, you may explain it in English and mark it as new, but do not use it in the conversation. Then go back to the conversation where it stopped.",
   "If the learner did not understand, first repeat more slowly or rephrase with simpler listed words; give the English only if they ask or are still lost.",
-  "If the learner uses a word that is not on the lists, that is fine; gently correct real mistakes, and keep your own replies to listed words.",
+  "If the learner uses a word that is not on the lists, that is fine; gently correct real mistakes after their turn, and keep your own replies to listed words.",
 ];

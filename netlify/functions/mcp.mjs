@@ -8,13 +8,13 @@
 // changed without touching the app), otherwise the site access code LT_ACCESS_CODE. A wrong code gets 404, as if nothing were here.
 import { getStore } from "@netlify/blobs";
 import { sameSecret } from "../lib/common.mjs";
-import { LANGS, RULES, allowedWords, trackList, findTrack, trackWords, trackSentences } from "../lib/practice-words.mjs";
+import { LANGS, RULES, allowedWords, trackList, findTrack, trackWords, trackSentences, tiers, rounds, todayIso } from "../lib/practice-words.mjs";
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "language-teacher", title: "Language Teacher", version: "1.0.0" };
 const INSTRUCTIONS = "Language Teacher holds the learner's own lesson tracks (Thai, Japanese, Mandarin, Cantonese) and the words they know or are learning. "
   + "For conversation or listening practice, call get_conversation_words with the language and track the learner names (\"latest\" if they name none), "
-  + "then talk using ONLY the words it returns, following its rules exactly. Use list_tracks when the learner asks which tracks there are.";
+  + "then talk using ONLY the words it returns (never held_back_new_words), working through overdue words first and varying the scenario, following its rules exactly. Use list_tracks when the learner asks which tracks there are.";
 
 const LANG_PROP = { type: "string", enum: Object.keys(LANGS), description: "th = Thai, ja = Japanese, zh = Mandarin, yue = Cantonese" };
 const TRACK_PROP = { type: "string", description: "Which track: \"latest\" (default), its number from list_tracks (1 = newest), its date, or words from its title" };
@@ -24,7 +24,7 @@ const TOOLS = [
     description: "Use this when the learner asks which tracks they have, or to find a track. Lists the lesson tracks for one language, newest first, with each track's number, date, title and target words.",
     inputSchema: { type: "object", properties: { language: LANG_PROP }, required: ["language"], additionalProperties: false }, annotations: RO },
   { name: "get_conversation_words", title: "Words for a practice conversation",
-    description: "Use this before any conversation or listening practice. Returns the track's focus words, its sentences, every word the learner has learnt or is learning (the ONLY words you may use), and the rules for the conversation.",
+    description: "Use this before any conversation or listening practice. Returns the learner's usable words in priority tiers (overdue, learning, this track's focus words, known) plus ready-made rounds, the track's sentences, held-back new words (never to be used) and the rules. Only the listed words may be used.",
     inputSchema: { type: "object", properties: { language: LANG_PROP, track: TRACK_PROP }, required: ["language"], additionalProperties: false }, annotations: RO },
   { name: "get_known_words", title: "All learnt and learning words",
     description: "Use this for a free conversation not tied to one track. Returns every word the learner has learnt or is learning in one language.",
@@ -49,9 +49,13 @@ export async function callTool(name, args, read) {
     if (!list.length) return { language: L.name, tracks: [], note: "No " + L.name + " tracks are in the online copy yet." };
     return { language: L.name, tracks: list.map(({ track, ...t }) => t) };
   }
+  const pack = (vocab, focus) => {
+    const tr = tiers(vocab, focus, todayIso());
+    return { as_of: todayIso(), overdue_words: tr.overdue, learning_words: tr.learning, focus_words: tr.focus, known_words: tr.known.map((v) => v.word + (v.reading ? " [" + v.reading + "]" : "") + (v.english ? " = " + v.english : "")),
+      counts: { overdue: tr.overdue.length, learning: tr.learning.length, focus: tr.focus.length, known: tr.known.length }, rounds: rounds(tr) };
+  };
   if (name === "get_known_words") {
-    const words = allowedWords(await read(L.vocab));
-    return { language: L.name, allowed_words: words, count: words.length, rules: RULES };
+    return { language: L.name, ...pack(await read(L.vocab), []), rules: RULES };
   }
   if (name === "get_conversation_words") {
     const [tracks, vocab] = await Promise.all([read(L.tracks), read(L.vocab)]);
@@ -61,10 +65,8 @@ export async function callTool(name, args, read) {
       return { error: list.length ? "No track matches \"" + args.track + "\". Tracks: " + list.map((t) => t.number + " (" + t.date + (t.title ? ", " + t.title : "") + ")").join("; ") : "No " + L.name + " tracks are in the online copy yet." };
     }
     const { focus, held } = trackWords(entry, vocab);
-    const focusSet = new Set(focus.map((w) => w.word));
-    const allowed = allowedWords(vocab).filter((w) => !focusSet.has(w.word));
     return { language: L.name, track: { number: entry.number, date: entry.date, kind: entry.kind, title: entry.title },
-      focus_words: focus, held_back_new_words: held, track_sentences: trackSentences(entry, held), allowed_words: allowed, rules: RULES };
+      ...pack(vocab, focus), held_back_new_words: held, track_sentences: trackSentences(entry, held), rules: RULES };
   }
   return { error: "unknown tool: " + name };
 }

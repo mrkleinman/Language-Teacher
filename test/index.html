@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v803"/>
+<meta name="app-version" content="v804"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v803';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v803').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v804';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v804').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -20517,7 +20517,17 @@ function aiNormaliseGenPref(p) {
 }
 // Where the Haiku server function lives: the address saved in Settings (e.g. a Google Cloud Run function — needed when the
 // site is static, as on GitHub Pages), else this site's own /api/anthropic (a host that runs functions, e.g. Netlify).
-function anthropicServerUrl() { return AI_GEN_PREF.serverUrl || ANTHROPIC_PROXY_PATH }
+// v804: the Claude server is the same server as the Online copy. When an Online copy address is set (Settings → Online copy of your data) and the Claude address is empty or still the old Netlify
+// one (a different Netlify site than the Online copy), Claude Haiku goes to that Online copy server's /api/anthropic — no second setting to keep in step. Any other saved address (e.g. Cloud Run) is kept.
+function anthropicServerUrl() {
+  const saved = AI_GEN_PREF.serverUrl
+  let cloud = ''; try { cloud = String(localStorage.getItem(CLOUD_URL_KEY) || '').trim().replace(/\/+$/, '') } catch (e) {}
+  if (/^https:\/\/[^\s/]+/.test(cloud)) {
+    let sh = '', ch = ''; try { sh = saved ? new URL(saved).hostname : '' } catch (e) {}; try { ch = new URL(cloud).hostname } catch (e) {}
+    if (!saved || (/\.netlify\.app$/i.test(sh) && sh !== ch)) return cloud + '/api/anthropic'
+  }
+  return saved || ANTHROPIC_PROXY_PATH
+}
 function aiSetGenerationPreference(p) { AI_GEN_PREF = aiNormaliseGenPref(p); return { ...AI_GEN_PREF } }
 function aiGenerationPreference() { return { ...AI_GEN_PREF } }
 function aiSetAnthropicAccess(code) { AI_ANTHROPIC_ACCESS = String(code || '').replace(/\s+/g, ''); return !!AI_ANTHROPIC_ACCESS }   // codes never contain spaces (a phone copy can wrap one)

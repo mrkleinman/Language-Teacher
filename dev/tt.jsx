@@ -31367,6 +31367,11 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
   // sentence, never only after all 90); a rejected slot is regenerated ONCE for that target only.
   const _early = { batches: 0, checked: 0, rejected: 0, regenerated: 0, recovered: 0, regenCalls: 0, rejectedLines: [] }
   let _earlyPending = []
+  // v806 — the early gate tries the judge's own correction of a rejected line before regenerating its slot (thaiJudgeFixPass)
+  let _jfCv = null
+  const _earlyJudgeFix = () => { if (!_jfCv) { try { _jfCv = buildThaiTrackVocabContext(vocab, targets, _sceneContract.allowedSceneEntities) } catch (e) { _jfCv = null } }
+    return { vocab, cvCtx: _jfCv, track: { scenePlan: _scenePlan }, existing: allPairs, targetOf: q => targets.find(x => x && x.id === q.targetId),
+      sceneNames: _sceneContract.allowedSceneEntities || [], log: _elog } }
   const _elog = m => onProgress && onProgress(allPairs.length, targets.length * 3, { apiError: m }, null, null)
   const _earlyTag = (target, l0, key) => {
     const l = sanitizeModelPair(l0, 'generation')
@@ -31383,7 +31388,7 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
     // v709 (paid track 10: the early gate refused vetted bank lines — an "echo" of another exchange, a classifier rule that could not see
     // the previous line's รองเท้า) — vetted bank lines pass this gate as they are; only the model's lines are judged
     const _vettedB = batch.filter(p => thaiIsBankLine(p)), _toJudge = batch.filter(p => !thaiIsBankLine(p))
-    const sem = _toJudge.length ? await finalPairSemanticAudit(_toJudge, apiKey, GEN_MODEL, null, { label: 'early-generation' }) : { pairs: [], stats: { failures: [] } }
+    const sem = _toJudge.length ? await finalPairSemanticAudit(_toJudge, apiKey, GEN_MODEL, null, { label: 'early-generation', judgeFix: _earlyJudgeFix() }) : { pairs: [], stats: { failures: [] } }
     const kept = new Map(sem.pairs.filter(Boolean).concat(_vettedB).map(p => [p._pairKey, p]))
     const why = new Map(sem.stats.failures.map(f => [f.thai, f.code + ': ' + f.reason]))
     // the ONE acceptance contract decides PASS (not "parseable + target-looking + vocab-safe")
@@ -31478,7 +31483,7 @@ async function generateConversationTrack(targets, anchors, apiKey, onProgress, v
       fresh.push(...cands.map(p => ({ p, need: olds.length, whole: _whole && cands.length === 3 ? { survivors: _survivors, cands } : null })))
     }
     if (!fresh.length) return
-    const sem2 = await finalPairSemanticAudit(fresh.map(x => x.p), apiKey, GEN_MODEL, null, { label: 'early-regeneration', failClosed: true })
+    const sem2 = await finalPairSemanticAudit(fresh.map(x => x.p), apiKey, GEN_MODEL, null, { label: 'early-regeneration', failClosed: true, judgeFix: _earlyJudgeFix() })
     const ok = new Map(sem2.pairs.filter(Boolean).map(p => [p._pairKey, p]))
     const taken = new Map()
     // v713 — a whole rewritten exchange replaces the survivors only when all three new lines pass, in A-B-A order
@@ -37434,7 +37439,8 @@ async function _thRecoverTargetPairs(kw, need, ctx) {
   if (cands.length) {
     // v693: recovered lines get their final cue addressee BEFORE they are judged (the v691 fix ran afterwards and unjudged the cue)
     if (dailyV693On()) { try { cands = fixCueAddressees(cands, track, null).pairs } catch (e) {} }
-    const sem = await finalPairSemanticAudit(cands, c.apiKey, c.model, log, { label: 'quota-recovery', failClosed: true })
+    const sem = await finalPairSemanticAudit(cands, c.apiKey, c.model, log, { label: 'quota-recovery', failClosed: true,
+      judgeFix: { vocab: c.vocab, cvCtx, track, existing: ((track && track.pairs) || []).concat(have), targetOf: () => kw, sceneNames: thaiSceneNameEntries(track, c.vocab) } })
     sem.stats.failures.forEach(f => fail({ thai: f.thai }, f.code + ': ' + f.reason))
     sem.stats.unverified.forEach(u => reasons.push(u.state + ' (' + u.reason + '): ' + u.thai))
     cands = sem.pairs.filter(p => p && p._semanticState === 'VERIFIED')
@@ -52491,7 +52497,8 @@ async function runQualityCheckCore(track, apiKey, model, { onLog, onProgress, ca
     allPairs = _cv2.pairs; counts.closedVocabFinal = _cv2.stats }
   // FINAL_PAIR_SEMANTIC_AUDIT — after every mutation, before save.
   try {
-    const _fa = await finalPairSemanticAudit(allPairs, apiKey, model, onLog, { label: 'main' })
+    const _fa = await finalPairSemanticAudit(allPairs, apiKey, model, onLog, { label: 'main',
+      judgeFix: { vocab, cvCtx: _cvCtx, track, existing: allPairs, targetOf: q => _cvT.byId.get(q.targetId), sceneNames: thaiSceneNameEntries(track, vocab) } })
     allPairs = _fa.pairs; counts.finalSemanticAudit = _fa.stats
     if (_fa.stats.dropped) {
       const _cv3 = enforceThaiClosedVocabulary(allPairs, _cvCtx, { originals: _cvOriginals, targetsById: _cvT.byId, onLog, stage: 'post-audit', sceneContract: track.sceneContract })
@@ -52888,6 +52895,61 @@ async function _judgeCached(kind, items, judge, label, onLog, adjudicate) {
   }
   return { verdicts, failed, trace }
 }
+// v806 (owner, 15 Dec: "they must change errors right? make changes efficiently") — the naturalness judge already returns its own
+// corrected sentence ("alternative": idiomatic Thai, same meaning, still uses the target) with every rejection, and it was never used:
+// each rejected line went to a paid rewrite (writer + checks again). Now the correction is tried FIRST. It must keep the target, be
+// made only of dictionary words the learner was taught (closed vocabulary), pass the same acceptance contract (speaker, length,
+// duplicates, scene) and then the SAME cue + naturalness judges, fail closed. Only a correction that fails goes on to the rewrite,
+// as before. Callers opt in with opts.judgeFix; per-device off switch: localStorage tt-th-judgefix=off.
+const _JF_HOLE = Object.freeze({ _judgeFixHole: true })
+function thaiJudgeFixOn() { try { return typeof localStorage === 'undefined' || localStorage.getItem('tt-th-judgefix') !== 'off' } catch (e) { return true } }
+async function thaiJudgeFixPass(cands, out, stats, apiKey, model, onLog, o, label) {
+  const jf = o.judgeFix || {}, log = jf.log || onLog, vocab = jf.vocab || []
+  const names = jf.sceneNames || []
+  const lex = withThaiSceneNamePhonetics(buildThaiPhoneticLexicon(vocab), names.filter(n => n && n.phonetic))
+  const sp = x => String(x || '').replace(/\s+/g, '')
+  const tried = [], skipped = {}, seen = new Set()
+  const skip = k => { skipped[k] = (skipped[k] || 0) + 1 }
+  cands.forEach(c => {
+    const alt = String(c.nv.alternative || '').replace(/\s+/g, ' ').trim()
+    if (!alt || !/[฀-๿]/.test(alt) || /[A-Za-z]/.test(alt)) return skip('no usable correction')
+    if (sp(alt) === sp(c.p.thai)) return skip('same sentence')
+    if (seen.has(sp(alt))) return skip('duplicate')
+    if (c.p.targetId != null && c.p._target && !thaiTargetPresent(alt, c.p._target, vocab)) return skip('target missing')
+    const dw = thaiDeterministicWords(alt, vocab, lex, names)
+    if (dw.unknown.length || !dw.words.length) return skip('word not in the dictionary')
+    const { _semVerdicts, _semanticState, _semanticUnverified, _semCue, _semNat, _cueFormRepairedFrom, ...rest } = c.p
+    const q = { ...rest, thai: alt, phonetic: composeThaiPhonetic(alt, lex).phonetic || '', words: dw.words,
+      _judgeFixed: { from: c.p.thai, score: c.nv.s, note: String(c.nv.note || '').slice(0, 200) } }
+    const tg = c.p.targetId != null && jf.targetOf ? jf.targetOf(q) : null
+    if (tg) {
+      const v = validateThaiTargetPair(q, tg, { vocab, cvCtx: jf.cvCtx, track: jf.track, existing: jf.existing || [] }, 'judge-fix')
+      if (v.failed.length) return skip(v.failed[0])
+    } else if (jf.cvCtx) { let bl = []; try { bl = validateThaiVocabulary([{ thai: alt }], jf.cvCtx).blocked } catch (e) {} ; if (bl.length) return skip('CLOSED_VOCAB') }
+    else return skip('no vocabulary context')
+    if (TRACK_ADAPTERS.th.hardProblems(q).length) return skip('COMPOSITION')
+    seen.add(sp(alt)); tried.push({ c, q })
+  })
+  let fixed = 0
+  stats.judgeFixes = stats.judgeFixes || []
+  if (tried.length) {
+    const sem = await finalPairSemanticAudit(tried.map(x => x.q), apiKey, model, null, { ...o, label: label + ' judge-fix', failClosed: true, judgeFix: null })
+    const ok = new Map(sem.pairs.filter(p => p && p._semanticState === 'VERIFIED').map(p => [sp(p.thai), p]))
+    tried.forEach(({ c, q }) => {
+      const v = ok.get(sp(q.thai)); if (!v) { skip('judges rejected the correction'); return }
+      out[c.slot] = v; fixed++
+      const fi = stats.failures.indexOf(c.f); if (fi >= 0) stats.failures.splice(fi, 1)
+      stats.dropped--; stats.unnatural--
+      c.row.code = 'JUDGE_FIXED'; c.row.reason = 'judge correction of: ' + c.p.thai; c.row.thai = v.thai; c.row.naturalness = v._semNat
+      stats.judgeFixes.push({ targetId: c.p.targetId, target: c.p._target, from: c.p.thai, to: v.thai, before: c.nv.s, after: v._semNat })
+      log && log('  🩹 JUDGE_FIX [' + (c.p._target || '?') + '] ' + c.p.thai + ' → ' + v.thai + ' (naturalness ' + c.nv.s + '/5 → ' + v._semNat + '/5; the judge\'s own correction, no rewrite)')
+    })
+  }
+  for (let k = out.length - 1; k >= 0; k--) if (out[k] === _JF_HOLE) out.splice(k, 1)
+  stats.judgeFix = { candidates: cands.length, tried: tried.length, fixed, skipped }
+  log && log('  🩹 JUDGE_FIX (' + label + '): ' + fixed + '/' + cands.length + ' rejected line(s) kept with the judge\'s own correction' +
+    (Object.keys(skipped).length ? ' · not used: ' + Object.entries(skipped).map(([k, n]) => k + ' ' + n).join(', ') : ''))
+}
 async function finalPairSemanticAudit(pairs, apiKey, model, onLog, opts) {
   const o = opts || {}, label = o.label || 'main'
   // v669 §10 — cue FORM alignment AFTER all text repairs: a cue that turns the Thai question into a statement (or the reverse)
@@ -52946,6 +53008,7 @@ async function finalPairSemanticAudit(pairs, apiKey, model, onLog, opts) {
   if (cueClarityOn()) { const jc = {}; [...cueBy.values()].forEach(v => { if (v && v.cls) { const k = String(v.cls).toUpperCase().slice(0, 1); jc[k] = (jc[k] || 0) + 1 } }); if (Object.keys(jc).length) stats.judgeCueClasses = jc }
   stats.naturalnessJudged = [...natBy.values()].filter(v => v.s != null).length
   const out = []
+  const _jf = o.judgeFix && apiKey && thaiJudgeFixOn() ? o.judgeFix : null, _jfC = []
   all.forEach((p, i) => {
     if (!p || p.pairType === 'framing' || !p.thai) { out.push(p); return }
     const pid = _semanticPairId(p, i), d = det.get(i), cv = cueBy.get(i), nv = natBy.get(i)
@@ -52986,7 +53049,13 @@ async function finalPairSemanticAudit(pairs, apiKey, model, onLog, opts) {
       // v654 §28 — the judge blamed the TARGET, not the sentence: corroborating evidence for preflight
       if (nv.issue && /^TARGET_/.test(nv.issue) && p.targetId != null) { const n = noteTargetIssue(p.language || 'th', p.targetId, nv.issue, nv.note); row.targetIssue = nv.issue
         onLog && onLog('  ⚠️ ' + nv.issue + ' [' + (p._target || '?') + '] (' + n + ' verdict(s) this run)' + (nv.note ? ' — ' + nv.note : '')) }
-      return drop('UNNATURAL', 'unnatural ' + nv.s + '/5' + (nv.issue && nv.issue !== 'SENTENCE_UNNATURAL' ? ' [' + nv.issue + ']' : '') + (nv.note ? ' — ' + nv.note : ''), nv.s)
+      drop('UNNATURAL', 'unnatural ' + nv.s + '/5' + (nv.issue && nv.issue !== 'SENTENCE_UNNATURAL' ? ' [' + nv.issue + ']' : '') + (nv.note ? ' — ' + nv.note : ''), nv.s)
+      // v806 — the judge's own correction is tried before the line goes to a paid rewrite (thaiJudgeFixPass, after this loop)
+      if (_jf && nv.alternative && !(nv.issue && /^TARGET_/.test(nv.issue))) {
+        _jfC.push({ slot: out.length, p: _cueRepaired ? { ...p, prompt: _cueRepaired.to, _cueRepaired } : p, nv, f: stats.failures[stats.failures.length - 1], row })
+        out.push(_JF_HOLE)
+      }
+      return
     }
     const unv = []
     if (cv && cv.s == null) unv.push({ stage: 'CUE_CHECK', reason: cv.reason })
@@ -53009,6 +53078,7 @@ async function finalPairSemanticAudit(pairs, apiKey, model, onLog, opts) {
     row.code = 'VERIFIED'; stats.perPair.push(row)
     out.push({ ...base, _semanticState: 'VERIFIED' })
   })
+  if (_jfC.length) await thaiJudgeFixPass(_jfC, out, stats, apiKey, model, onLog, o, label)
   const nUnv = stats.unverified.filter(u => /NATURALNESS/.test(u.stage)).length, cUnv = stats.unverified.filter(u => /CUE/.test(u.stage)).length
   const fmt = (judged, total, unv) => (total && !judged ? 'FAILED' : unv ? 'PARTIAL' : 'COMPLETE') + ' (' + judged + '/' + total + ' judged' + (unv ? ', ' + unv + ' unverified' : '') + ')'
   stats.cueCheck = fmt(stats.cueJudged, cueEl.length, cUnv)

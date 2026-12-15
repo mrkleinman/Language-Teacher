@@ -20481,7 +20481,17 @@ function aiNormaliseGenPref(p) {
 }
 // Where the Haiku server function lives: the address saved in Settings (e.g. a Google Cloud Run function — needed when the
 // site is static, as on GitHub Pages), else this site's own /api/anthropic (a host that runs functions, e.g. Netlify).
-function anthropicServerUrl() { return AI_GEN_PREF.serverUrl || ANTHROPIC_PROXY_PATH }
+// v804: the Claude server is the same server as the Online copy. When an Online copy address is set (Settings → Online copy of your data) and the Claude address is empty or still the old Netlify
+// one (a different Netlify site than the Online copy), Claude Haiku goes to that Online copy server's /api/anthropic — no second setting to keep in step. Any other saved address (e.g. Cloud Run) is kept.
+function anthropicServerUrl() {
+  const saved = AI_GEN_PREF.serverUrl
+  let cloud = ''; try { cloud = String(localStorage.getItem(CLOUD_URL_KEY) || '').trim().replace(/\/+$/, '') } catch (e) {}
+  if (/^https:\/\/[^\s/]+/.test(cloud)) {
+    let sh = '', ch = ''; try { sh = saved ? new URL(saved).hostname : '' } catch (e) {}; try { ch = new URL(cloud).hostname } catch (e) {}
+    if (!saved || (/\.netlify\.app$/i.test(sh) && sh !== ch)) return cloud + '/api/anthropic'
+  }
+  return saved || ANTHROPIC_PROXY_PATH
+}
 function aiSetGenerationPreference(p) { AI_GEN_PREF = aiNormaliseGenPref(p); return { ...AI_GEN_PREF } }
 function aiGenerationPreference() { return { ...AI_GEN_PREF } }
 function aiSetAnthropicAccess(code) { AI_ANTHROPIC_ACCESS = String(code || '').replace(/\s+/g, ''); return !!AI_ANTHROPIC_ACCESS }   // codes never contain spaces (a phone copy can wrap one)

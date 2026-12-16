@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v807"/>
+<meta name="app-version" content="v808"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v807';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v807').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v808';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v808').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -19530,7 +19530,32 @@ function BeltRankCard({ vocab, onNav, langName }) {
 //     when the server is not set; speech in: the browser's recogniser (Thai) or typing
 //   • cost: every request is tagged T_talk_*; the report sums them; a per-lesson limit pauses the lesson
 const TALK_PROGRESS_KEY = 'tt-talk-progress'
-const TALK = { limitUsd: 0.5, maxWords: 12, rewrites: 2, triesPerScene: 3, rate: 0.7, repeatRate: 0.55 }
+const TALK = { limitUsd: 0.5, maxWords: 12, rewrites: 2, triesPerScene: 3, rate: 0.7, repeatRate: 0.55,
+  // hands-free (v808): after the learner pauses, send — sooner when the answer sounds finished (ends in a polite particle)
+  pauseDoneMs: 1300, pauseOpenMs: 2600, quietRepeatMs: 12000 }
+const TALK_HF_KEY = 'tt-talk-handsfree'
+// what the learner said, as a hands-free command (Thai, because the mic listens in Thai), or null for a real answer
+function talkHandsFreeCommand(text) {
+  const t = String(text || '').replace(/[\s.?!,，。？！]/g, '')
+  if (!t || t.length > 20) return null
+  if (/^(พูด)?(อีกที|อีกครั้ง|ซ้ำ|ใหม่)(ครับ|ค่ะ|คะ|นะ)?$|^(พูด)?ช้า(ๆ|ลง)?(หน่อย)?(ครับ|ค่ะ|คะ)?$/.test(t)) return 'repeat'
+  if (/^(ไม่เข้าใจ|ช่วย(ด้วย)?|แปลว่าอะไร|หมายความว่าอะไร|อะไรนะ)(ครับ|ค่ะ|คะ)?$/.test(t)) return 'help'
+  if (/^(พอแล้ว|หยุด|จบ|เลิก)(ครับ|ค่ะ|คะ)?$/.test(t)) return 'stop'
+  return null
+}
+// how long a pause ends the learner's turn
+function talkPauseMs(text) { return /(ครับ|ค่ะ|คะ|ค่า|จ้ะ|จ้า|นะ)\s*$/.test(String(text || '').trim()) ? TALK.pauseDoneMs : TALK.pauseOpenMs }
+// speak English (notes, corrections, help) so nothing needs reading while driving
+function talkSayEnglish(text, stopRef) {
+  return new Promise(resolve => {
+    try {
+      if (!window.speechSynthesis || !text || (stopRef && stopRef.current)) return resolve(false)
+      const u = new SpeechSynthesisUtterance(String(text).slice(0, 600)); u.lang = 'en-US'; u.rate = 1
+      u.onend = () => resolve(true); u.onerror = () => resolve(false)
+      window.speechSynthesis.speak(u)
+    } catch (e) { resolve(false) }
+  })
+}
 // grammar the app's line may always use (particles, negation, aspect, linkers, numbers); every other word must be approved
 const TALK_GRAMMAR_TH = ['ครับ', 'ค่ะ', 'คะ', 'นะ', 'จ้ะ', 'จ๊ะ', 'ล่ะ', 'สิ', 'เถอะ', 'ไหม', 'มั้ย', 'หรือ', 'เปล่า', 'หรือเปล่า', 'ใช่', 'ไม่', 'ไม่ใช่',
   'จะ', 'ได้', 'แล้ว', 'ก็', 'ยัง', 'อยู่', 'กำลัง', 'เคย', 'ที่', 'ของ', 'และ', 'กับ', 'ให้', 'ด้วย', 'มาก', 'ๆ', 'คือ', 'เป็น', 'มี', 'ไหน', 'อะไร',
@@ -19782,9 +19807,12 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   const [male, setMale] = useState(() => { try { return localStorage.getItem('tt-talk-voice') !== 'female' } catch (e) { return true } })
   const [saved, setSaved] = useState(null)
   const recRef = useRef(null), bottomRef = useRef(null)
+  const [handsFree, setHandsFree] = useState(() => { try { return localStorage.getItem(TALK_HF_KEY) === 'on' } catch (e) { return false } })
+  const hfRef = useRef(handsFree), phaseRef = useRef(phase), answerRef = useRef(''), hf = useRef({ timer: null, quiet: null, base: '', sending: false, lock: null, spokenNotes: 0 })
+  phaseRef.current = phase; answerRef.current = answer
   useEffect(() => { talkLoadSaved(track).then(setSaved) }, [track])
   useEffect(() => { try { bottomRef.current && bottomRef.current.scrollIntoView({ block: 'end', behavior: 'smooth' }) } catch (e) {} })
-  useEffect(() => () => { stopRef.current = true; try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}; try { recRef.current && recRef.current.abort() } catch (e) {} }, [])
+  useEffect(() => () => { stopRef.current = true; hfRef.current = false; hfClear(); try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}; try { recRef.current && recRef.current.abort() } catch (e) {}; hfUnlock() }, [])
   const st = stRef.current
   const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
 
@@ -19796,6 +19824,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   }
   async function start(resume) {
     setError(''); setHelp(''); stopRef.current = false
+    if (hfRef.current) hfLock()
     const ctx = newCtx(); ctxRef.current = ctx
     if (resume && saved) {
       stRef.current = { scenes: saved.scenes, sceneIdx: saved.sceneIdx || 0, progress: saved.progress, mistakes: saved.mistakes || [], log: [], sceneChanged: true, last: null }
@@ -19828,7 +19857,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         try { out = talkParseJson(await talkAsk(ctx, 'T_talk_turn', talkTurnPrompt(ctx, s, turn, verdictDone ? null : last, retry), 500, 0.7)) }
         catch (e) { if (e.talkLimit) { setError('This lesson reached its cost limit (US$' + ctx.limitUsd.toFixed(2) + '). Raise it to carry on, or stop for the report.'); setPhase('limit'); return }
           talkEvent(s, 'failed', String(e && e.message || e).slice(0, 200))
-          setError('The AI request failed: ' + String(e && e.message || e).slice(0, 140)); setPhase('talking'); return }
+          setError('The AI request failed: ' + String(e && e.message || e).slice(0, 140)); setPhase('talking'); hfAfterError(answerText); return }
         if (last && !verdictDone && out) { talkApplyVerdict(s, prevTurn, out, answerText); verdictDone = true
           if (out.corrected_thai && !out.acceptable) s.log.push({ who: 'note', text: 'Better: ' + out.corrected_thai + (out.reason_en ? ' — ' + out.reason_en : '') })
           const again = talkNextTurn(s); if (!again) { await talkSave(track, s); await finish(true); return }
@@ -19847,18 +19876,101 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       const secs = (Date.now() - t0) / 1000
       if (secs > 6) talkEvent(s, 'slow', 'the next line took ' + secs.toFixed(1) + ' s')
       setPhase('talking'); setShowEn(false); rerender()
-      talkSpeak(turn.line, ctx.male, TALK.rate, stopRef).then(r => { if (r === 'browser') talkEvent(s, 'voice', 'the server voice gave no audio: the phone voice spoke instead') })
+      if (hfRef.current) await hfSayNotes()
+      talkSpeak(turn.line, ctx.male, TALK.rate, stopRef).then(r => { if (r === 'browser') talkEvent(s, 'voice', 'the server voice gave no audio: the phone voice spoke instead'); hfListen() })
       return
     }
-    setError('The AI could not write an approved line for the next words. Press Send again to retry, or Stop for the report.'); setPhase('talking')
+    setError('The AI could not write an approved line for the next words. Press Send again to retry, or Stop for the report.'); setPhase('talking'); hfAfterError(answerText)
   }
-  async function send() {
-    const a = answer.trim(); if (!a || !stRef.current || phase !== 'talking') return
+  // hands-free: a failed turn is said aloud, then the app listens again (say the answer again to retry)
+  async function hfAfterError(answerText) {
+    if (!hfRef.current) return
+    phaseRef.current = 'talking'
+    await talkSayEnglish('Sorry, that did not work. Please say it again.', stopRef)
+    setAnswer(''); answerRef.current = ''; hfListen()
+  }
+  async function send(override) {
+    const a = String(override != null ? override : answer).trim(); if (!a || !stRef.current || phaseRef.current !== 'talking') return
+    hfClear(); hf.current.sending = true; try { recRef.current && recRef.current.abort() } catch (e) {}
     stRef.current.log.push({ who: 'you', text: a }); setAnswer(''); setError('')
     await nextTurn(a)
   }
+  // ── hands-free: listen after each line, send when the learner pauses, speak everything ──
+  function hfClear() { clearTimeout(hf.current.timer); clearTimeout(hf.current.quiet) }
+  async function hfLock() { try { if (navigator.wakeLock && !hf.current.lock) { hf.current.lock = await navigator.wakeLock.request('screen'); hf.current.lock.addEventListener && hf.current.lock.addEventListener('release', () => { hf.current.lock = null }) } } catch (e) {} }
+  function hfUnlock() { try { hf.current.lock && hf.current.lock.release() } catch (e) {}; hf.current.lock = null }
+  async function hfSayNotes() {   // scene intros and corrections, read aloud in English
+    const log = stRef.current ? stRef.current.log : []
+    const notes = log.slice(hf.current.spokenNotes).filter(e => e.who === 'note' && !/^Plan: |^🐞|^🔁/.test(e.text)).map(e => e.text)
+    hf.current.spokenNotes = log.length
+    for (const n of notes) {
+      if (stopRef.current || !hfRef.current) break
+      const m = /^Better: (.*?)(?: — (.*))?$/.exec(n)
+      if (m) { await talkSayEnglish('Better:', stopRef); await talkSpeak(m[1], ctxRef.current.male, TALK.repeatRate, stopRef); if (m[2]) await talkSayEnglish(m[2], stopRef) }   // the Thai in the Thai voice
+      else await talkSayEnglish(n, stopRef)
+    }
+  }
+  function toggleHandsFree() {
+    const on = !hfRef.current; hfRef.current = on; setHandsFree(on)
+    try { localStorage.setItem(TALK_HF_KEY, on ? 'on' : 'off') } catch (e) {}
+    if (on) { hfLock(); if (stRef.current) hf.current.spokenNotes = stRef.current.log.length; if (phaseRef.current === 'talking') hfListen() }
+    else { hfClear(); try { recRef.current && recRef.current.abort() } catch (e) {}; setListening(false); hfUnlock() }
+  }
+  function hfListen() {
+    if (!hfRef.current || !SR || stopRef.current || phaseRef.current !== 'talking') return
+    hfClear(); hfLock()
+    hf.current.sending = false; hf.current.base = answerRef.current ? answerRef.current.trim() + ' ' : ''
+    if (hf.current.base.trim()) hf.current.timer = setTimeout(() => hfDone(hf.current.base.trim()), talkPauseMs(hf.current.base))   // a restart keeps the pending send
+    let r
+    try { r = new SR() } catch (e) { return }
+    recRef.current = r
+    r.lang = 'th-TH'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1
+    let heard = ''
+    r.onresult = ev => {
+      let fin = '', mid = ''
+      for (let i = 0; i < ev.results.length; i++) { if (ev.results[i].isFinal) fin += ev.results[i][0].transcript; else mid += ev.results[i][0].transcript }
+      heard = (hf.current.base + fin + mid).trim(); setAnswer(heard)
+      clearTimeout(hf.current.quiet); clearTimeout(hf.current.timer)
+      hf.current.timer = setTimeout(() => hfDone(heard), talkPauseMs(heard))
+    }
+    r.onerror = ev => {
+      const code = ev && ev.error || 'error'
+      if (code === 'not-allowed' || code === 'service-not-allowed') { hfRef.current = false; setHandsFree(false); setError('The microphone is blocked: allow it for this site to use hands-free.') }
+      if (code !== 'no-speech' && code !== 'aborted') talkEvent(stRef.current, 'mic', 'hands-free speech recognition: ' + code)
+    }
+    r.onend = () => {   // phones end recognition after a short silence: keep listening until the turn is sent
+      setListening(false)
+      if (hfRef.current && !hf.current.sending && !stopRef.current && phaseRef.current === 'talking' && recRef.current === r) {
+        if (heard) hf.current.base = heard + ' '
+        setTimeout(() => { if (recRef.current === r && !hf.current.sending) hfRestart() }, 250)
+      }
+    }
+    // silence after the line: say it again, slower (no penalty)
+    hf.current.quiet = setTimeout(() => { if (!heard && !hf.current.base.trim() && hfRef.current && phaseRef.current === 'talking') { hf.current.sending = true; try { r.abort() } catch (e) {}; hfRepeat() } }, TALK.quietRepeatMs)
+    try { r.start(); setListening(true) } catch (e) {}
+  }
+  function hfRestart() { answerRef.current = hf.current.base.trim(); hfListen() }   // a new recogniser that keeps the words heard so far
+  async function hfRepeat() {
+    const t = stRef.current && stRef.current.turn; if (!t) return
+    hfClear(); try { recRef.current && recRef.current.abort() } catch (e) {}
+    setAnswer(''); answerRef.current = ''
+    await talkSpeak(t.line, ctxRef.current.male, TALK.repeatRate, stopRef); hfListen()
+  }
+  async function hfDone(text) {
+    if (hf.current.sending || !hfRef.current) return
+    hf.current.sending = true; hfClear()
+    try { recRef.current && recRef.current.abort() } catch (e) {}
+    setListening(false)
+    const t = String(text || '').trim(); if (!t) { hfListen(); return }
+    const cmd = talkHandsFreeCommand(t)
+    if (cmd === 'repeat') { stRef.current.log.push({ who: 'note', text: '🔁 again, slower' }); rerender(); return hfRepeat() }
+    if (cmd === 'help') { setAnswer(''); answerRef.current = ''; await askHelp(true); return }
+    if (cmd === 'stop') { setAnswer(''); return finish(false) }
+    await send(t)
+  }
   function mic() {
     if (!SR) return
+    if (hfRef.current) return toggleHandsFree()
     if (listening) { try { recRef.current && recRef.current.stop() } catch (e) {}; return }
     const r = new SR(); recRef.current = r
     r.lang = 'th-TH'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1
@@ -19867,14 +19979,18 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}
     setListening(true); r.start()
   }
-  async function askHelp() {
+  async function askHelp(spoken) {
     const s = stRef.current, t = s && s.turn; if (!t) return
     setHelp('…')
-    try { setHelp(String(await talkAsk(ctxRef.current, 'T_talk_help', talkHelpPrompt(t.line, t.english, answer.trim() && /[a-z]/i.test(answer) ? answer.trim() : ''), 400, 0.3)).trim()) }
-    catch (e) { setHelp(e.talkLimit ? 'The lesson cost limit was reached.' : 'Help is not available right now.') }
+    let h
+    try { h = String(await talkAsk(ctxRef.current, 'T_talk_help', talkHelpPrompt(t.line, t.english, answer.trim() && /[a-z]/i.test(answer) ? answer.trim() : ''), 400, 0.3)).trim() }
+    catch (e) { h = e.talkLimit ? 'The lesson cost limit was reached.' : 'Help is not available right now.' }
+    setHelp(h)
+    if (spoken || hfRef.current) { await talkSayEnglish(h, stopRef); await talkSpeak(t.line, ctxRef.current.male, TALK.repeatRate, stopRef); hfListen() }
   }
   async function finish(done) {
-    stopRef.current = true; try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}
+    stopRef.current = true; hfClear(); try { recRef.current && recRef.current.abort() } catch (e) {}; hfUnlock(); setListening(false)
+    try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}
     if (stRef.current) { stRef.current.done = !!done; await talkSave(track, stRef.current) }
     const ev = (stRef.current && stRef.current.events) || []
     if (ev.length && ctxRef.current) {
@@ -19911,6 +20027,10 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         {!msTtsReady() && <span style={{ color: 'var(--muted)', fontSize: 11 }}>(phone voice: set your server in Settings → Online copy for the Microsoft voice)</span>}
       </div>
       {!SR && <div style={{ fontSize: 12, color: 'var(--muted)' }}>This browser has no Thai speech recognition: type your answers.</div>}
+      {SR && <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <button style={{ ...btn, alignSelf: 'flex-start', borderColor: handsFree ? '#10b981' : 'var(--border)', color: handsFree ? '#10b981' : 'var(--text)' }} onClick={toggleHandsFree} data-talk-handsfree="1">🚗 Hands-free: {handsFree ? 'on' : 'off'}</button>
+        <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>Hands-free: the app listens after each line and answers when you pause, and it reads notes and help aloud. Say <span className="thai">อีกที</span> (again, slower), <span className="thai">ไม่เข้าใจ</span> (help in English) or <span className="thai">พอแล้ว</span> (stop). Keep the app open with the screen on. Start it before you set off.</div>
+      </div>}
       {error && <div style={{ color: '#ef4444', fontSize: 13 }}>{error}</div>}
       {phase === 'planning' ? <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Spinner size={18} /> Planning the scenes…</div> :
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -19924,8 +20044,12 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     <div className="fade-in" style={{ padding: 12, maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 10, minHeight: '80vh' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <div style={{ fontSize: 12, color: 'var(--muted)' }}>{st && st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)] ? st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)].title + ' · ' : ''}<b style={{ color: 'var(--gold)' }}>{covered}/{words.focus.length}</b> covered</div>
-        <button style={{ ...btn, padding: '6px 10px', color: '#ef4444' }} onClick={() => finish(false)}>⏹ Stop</button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {SR && <button style={{ ...btn, padding: '6px 10px', borderColor: handsFree ? '#10b981' : 'var(--border)', color: handsFree ? '#10b981' : 'var(--text)' }} onClick={toggleHandsFree} title="Hands-free: listens and answers when you pause">🚗 {handsFree ? 'On' : 'Off'}</button>}
+          <button style={{ ...btn, padding: '6px 10px', color: '#ef4444' }} onClick={() => finish(false)}>⏹ Stop</button>
+        </div>
       </div>
+      {handsFree && <div style={{ fontSize: 13, textAlign: 'center', color: listening ? '#10b981' : 'var(--muted)' }}>{phase === 'thinking' ? '…' : listening ? '🎙 Listening: pause when you are done' : '🔈 Speaking'}</div>}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
         {words.focus.map(f => { const p = P[f.thai] || {}; return <span key={f.thai} title={f.english} style={{ fontSize: 12, padding: '2px 7px', borderRadius: 10, border: '1px solid ' + (talkCovered(p) ? '#10b981' : p.listened || p.spoken ? 'var(--gold-dim)' : 'var(--border)'), color: talkCovered(p) ? '#10b981' : 'var(--text-2)' }}>{f.thai} {p.listened ? '👂' : ''}{p.spoken ? '🗣' : ''}</span> })}
       </div>

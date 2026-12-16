@@ -19,3 +19,7 @@ node tools/build-engine.mjs        # transpiles index.html for the server jobs; 
 node --import ./server/register.mjs server/index.mjs
 ```
 `server/start.bat` does all of that (and `git pull` first) on Windows.
+
+## Voice: /api/tts
+`POST /api/tts {"lang":"th|ja|zh","text":"...","voice":"th-TH-NiwatNeural","rate":"-10%"}` returns mp3 (same access code header). Default voices: Thai Premwadee, Japanese Nanami, Chinese Xiaoxiao.
+The engine is a setting: `LT_TTS_ENGINE=edge` (default; Microsoft online voices, free, no key, unofficial, personal use) or `azure` (official Azure Speech; needs `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`). Finished clips are cached in `server-data/tts-cache`.

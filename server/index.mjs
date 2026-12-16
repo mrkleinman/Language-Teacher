@@ -20,6 +20,7 @@ const [{ default: sync }, { default: jobs }, { default: background }, { default:
   import("../netlify/functions/sync.mjs"), import("../netlify/functions/jobs.mjs"), import("../netlify/functions/generate-background.mjs"),
   import("../netlify/functions/mcp.mjs"), import("../netlify/edge-functions/anthropic.js"),
 ]);
+const { default: tts, pruneTtsCache } = await import("./tts.mjs");
 const { default: deepseek } = await import("../netlify/edge-functions/deepseek.js");
 const { default: Anthropic } = await import("@anthropic-ai/sdk");
 const { getStore } = await import("@netlify/blobs");
@@ -27,7 +28,7 @@ const { getStore } = await import("@netlify/blobs");
 const anthropicRoute = (req) => anthropic.handleWithCors(req, { getEnv: (k) => process.env[k], Anthropic });
 const routes = [
   ["/api/sync", sync], ["/api/jobs", jobs], ["/api/anthropic", anthropicRoute], ["/api/deepseek", (req) => deepseek(req)],
-  ["/api/mcp", mcp],
+  ["/api/mcp", mcp], ["/api/tts", tts],
 ];
 
 async function toRequest(req) {
@@ -72,5 +73,6 @@ async function pruneBackups() {
   for (const b of (await store.list({ prefix: "backup/" })).blobs) if (b.key.split("/")[1] < cutoff) await store.delete(b.key);
 }
 pruneBackups().catch(() => {}); setInterval(() => pruneBackups().catch(() => {}), 6 * 3600 * 1000).unref();
+try { pruneTtsCache(); } catch (e) {}
 
 server.listen(PORT, () => console.log("Language Teacher server listening on port " + PORT + (process.env.LT_ACCESS_CODE ? "" : " (LT_ACCESS_CODE is not set: every request is refused)")));

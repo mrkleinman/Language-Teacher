@@ -27,7 +27,7 @@ const T = (id, name, pass, detail) => { n++; if (!pass) fails++; out.push((pass 
   const ck = (thai, turn) => J(c.talkCheckLine({ thai }, lex, turn))
   T('C1', 'check: a short approved line with one question passes', ck('คุณชอบข้าวไหมครับ?', { mode: 'listen', words: ['ข้าว'] }).ok === true)
   T('C2', 'check: no question mark, two questions, or Latin letters fail', !ck('คุณชอบข้าวครับ', null).ok && !ck('คุณชอบข้าวไหม? กินไหม?', null).ok && !ck('คุณ like ข้าวไหม?', null).ok)
-  T('C3', 'check: too long fails', /too long/.test(ck('คุณ ชอบ กิน ข้าว คุณ ชอบ กิน ข้าว คุณ ชอบ กิน ข้าว ไหม?', null).problems.join()))
+  T('C3', 'check: too long fails', /too long/.test(ck('คุณ ชอบ กิน ข้าว คุณ ชอบ กิน ข้าว คุณ ชอบ กิน ข้าว คุณ ชอบ กิน ข้าว ไหม?', null).problems.join()))
   T('C4', 'check: a listening line must contain its target word', /must contain: อร่อย/.test(ck('คุณชอบข้าวไหม?', { mode: 'listen', words: ['อร่อย'] }).problems.join()))
   T('C5', 'check: a speaking line must not say the answer word', /must NOT say/.test(ck('คุณชอบข้าวไหม?', { mode: 'speak', words: ['ข้าว'] }).problems.join()))
   T('C6', 'check: the held-back new word is refused', /not approved: มวย/.test(ck('คุณชอบมวยไหม?', null).problems.join()))
@@ -70,7 +70,7 @@ const T = (id, name, pass, detail) => { n++; if (!pass) fails++; out.push((pass 
   let limited = false; try { await c.ev("talkAsk(__ctx, 'T_talk_turn', 'p', 300, 0.7)") } catch (e) { limited = !!e.talkLimit }
   T('G3', 'the per-lesson cost limit stops further requests', limited)
   const prompt = c.ev("talkTurnPrompt({ focus: [{thai:'ข้าว',english:'rice'}], male: true, reg: { polite: true, samples: ['ชอบครับ'] }, approvedText: 'กิน ข้าว' }, { scenes: [{ intro: 'Scene 1: lunch.' }], log: [], sceneChanged: true }, { mode: 'listen', words: ['ข้าว'], scene: 0 }, { answer: 'ชอบ', line: 'ชอบไหม?' }, '')")
-  T('G4', 'one turn prompt both judges the answer and writes the next line', /FIRST judge that answer/.test(prompt) && /THEN write your next line/.test(prompt) && /"used_correctly"/.test(prompt) && /MUST contain: ข้าว/.test(prompt))
+  T('G4', 'one turn prompt both judges the answer and writes the next line', /FIRST judge it/.test(prompt) && /THEN write your next turn/.test(prompt) && /"used_correctly"/.test(prompt) && /use ข้าว/.test(prompt))
   // problems: the learner's 🐞 notes + what the code saw, summarised in the report
   c.ev("__st.events = []; talkEvent(__st, 'learner_report', 'too fast'); talkEvent(__st, 'rejected', 'not approved: มวย')")
   const ip = c.ev('talkIssuesPrompt(__st.events)')

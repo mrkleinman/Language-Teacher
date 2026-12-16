@@ -10,7 +10,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { corsFor, denied, json } from "../netlify/lib/common.mjs";
 
-const DEFAULT_VOICE = { th: "th-TH-PremwadeeNeural", ja: "ja-JP-NanamiNeural", zh: "zh-CN-XiaoxiaoNeural" };
+const DEFAULT_VOICE = { th: "th-TH-PremwadeeNeural", ja: "ja-JP-NanamiNeural", zh: "zh-CN-XiaoxiaoNeural", yue: "zh-HK-HiuGaaiNeural" };
 const VOICE_RE = /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z]{2,30}Neural$/;
 const RATE_RE = /^[+-]\d{1,2}%$/;
 const MAX_CHARS = 600;
@@ -39,10 +39,24 @@ const engines = {
   },
 };
 
+// at most 3 clips are made at once (a track asks for many lines; the voice service refuses bursts with 429), and a refused or
+// failed clip is tried again after 1.5 s and 4 s before the app is told (it then uses its other voices)
+const MAX_AT_ONCE = 3;
+let running = 0; const waiting = [];
+async function slot() { if (running < MAX_AT_ONCE) { running++; return; } await new Promise((r) => waiting.push(r)); running++; }
+function release() { running--; const next = waiting.shift(); if (next) next(); }
 export async function synthesize(opts) {
   const name = process.env.LT_TTS_ENGINE || "edge";
   if (!engines[name]) throw new Error("unknown LT_TTS_ENGINE: " + name);
-  return engines[name](opts);
+  await slot();
+  try {
+    let last;
+    for (const wait of [0, 1500, 4000]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      try { return await engines[name](opts); } catch (e) { last = e; }
+    }
+    throw last;
+  } finally { release(); }
 }
 
 export default async function ttsRoute(req) {
@@ -62,7 +76,7 @@ async function handle(req) {
   const text = String(b.text || "").trim();
   if (!text || text.length > MAX_CHARS) return json(400, { error: "bad_text", message: "text must be 1-" + MAX_CHARS + " characters" });
   const voice = String(b.voice || DEFAULT_VOICE[b.lang] || "");
-  if (!VOICE_RE.test(voice)) return json(400, { error: "bad_voice", message: "give a lang (th, ja, zh) or a voice such as th-TH-NiwatNeural" });
+  if (!VOICE_RE.test(voice)) return json(400, { error: "bad_voice", message: "give a lang (th, ja, zh, yue) or a voice such as th-TH-NiwatNeural" });
   const rate = b.rate == null || b.rate === "" ? "+0%" : String(b.rate);
   if (!RATE_RE.test(rate)) return json(400, { error: "bad_rate", message: 'rate looks like "-10%"' });
   const engine = process.env.LT_TTS_ENGINE || "edge";

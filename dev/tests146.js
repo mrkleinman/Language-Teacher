@@ -13,7 +13,7 @@ T('B1', 'a finished-sounding answer is sent sooner than an open one', c.talkPaus
 T('C1', 'hands-free listens continuously in Thai, restarts when the phone ends recognition, and repeats slower after silence',
   /r\.continuous = true/.test(src) && /function hfRestart\(/.test(src) && /quietRepeatMs/.test(src) && /hfRepeat\(\)/.test(src))
 T('C2', 'the screen is kept awake (wake lock) and released when the lesson ends', /navigator\.wakeLock\.request\('screen'\)/.test(src) && /function finish\(done\) \{\n\s+stopRef\.current = true; hfClear\(\); try \{ recRef\.current && recRef\.current\.abort\(\) \} catch \(e\) \{\}; hfUnlock\(\)/.test(src))
-T('C3', 'notes, corrections and help are spoken (English voice; the Thai correction in the Thai voice)', /function talkSayEnglish\(/.test(src) && /u\.lang = 'en-US'/.test(src) && /await talkSpeak\(m\[1\]/.test(src))
+T('C3', 'notes, corrections and help are spoken (English voice; the Thai correction in the Thai voice)', /function talkSayEnglish\(/.test(src) && /'en-US'/.test(src) && /await talkSpeak\(m\[1\]/.test(src))
 T('C4', 'the setting is remembered per device', /const TALK_HF_KEY = 'tt-talk-handsfree'/.test(src))
 
 // v809: a real conversation (the reply reacts first; a lesson word may wait one turn) and English for the teacher
@@ -48,5 +48,20 @@ T('E6', 'the turn prompt: the persona, react → tell or ask, the learner may le
 T('E7', 'English questions go in the report as things to learn', /'YOU ASKED \(things to learn\):'/.test(src) && /s\.asked\.push\(\{ q, a:/.test(src))
 T('E8', 'talk practice always uses the owner\'s server model, never Gemini', /AI_RUN_GEN_MODEL\.set\(ctx\.runId, aiServerModelId\(\)\)/.test(src) && c.aiServerModelId() !== c.GEMINI_DEFAULT_MODEL && !!c.aiServerModelId())
 T('E9', 'the help answer comes from the partner as a friend, not a help page', /Answer like that friend: warm, natural/.test(src))
+
+// v810 (owner, 16 Dec): speed slider, one clip per line, English and Thai voices in one explanation, faster turns
+const parts = c.talkSplitScripts('It means "rice": ข้าว, as in กินข้าว ไหม. Say it slowly.')
+T('F1', 'an explanation is split by script, in order: English parts for the English voice, Thai script for the Thai voice',
+  parts.map(x => x.th ? 'T' : 'E').join('') === 'ETETE' && parts[1].text === 'ข้าว' && parts[3].text === 'กินข้าว ไหม')
+T('F2', 'English parts use an English Microsoft voice that matches the partner; Thai parts the Thai voice at the learner\'s speed',
+  /TALK_EN_VOICES = \{ male: 'en-US-AndrewNeural', female: 'en-US-AvaNeural' \}/.test(src) && /p\.th \? msTtsSynthesize\(p\.text, 'th', male, rate\)/.test(src))
+T('F3', 'a Thai line is ONE clip (no gaps between words) at the learner\'s speed', /const clip = await msTtsSynthesize\(clean, 'th', male, rate\)/.test(src) && !/groups\.map\(g => msTtsSynthesize/.test(src))
+c.ev('TALK_VOICE_NOW.rate = 1.1')
+T('F4', 'the speed slider: 0.5x to 1.3x, remembered; "again" is a little slower', c.talkRateNow() === 1.1 && Math.abs(c.talkRepeatRate() - 0.88) < 1e-9 && /const TALK_RATE_KEY = 'tt-talk-rate'/.test(src) && /type="range" min="0.5" max="1.3"/.test(src))
+c.ev('TALK_VOICE_NOW.rate = 9')
+T('F5', 'an out-of-range speed is clamped', c.talkRateNow() === 1.3)
+const sp = c.talkSplitScripts('It means rice: ข้าว [khâao], as in กินข้าว (gin khâao). OK?')
+T('F6', 'romanization is shown but never read aloud: [..] or (..) after Thai is skipped by the voices', sp.map(x => x.text).join('|') === 'It means rice:|ข้าว|, as in|กินข้าว|. OK?' && /put its romanization in square brackets right after it/.test(src))
+T('F7', 'the fixed part of the turn prompt is cached (faster, cheaper): it ends at the cache mark before the scene and history', /return fixed \+ PROMPT_CACHE_MARK \+/.test(src))
 console.log('\n' + (fail ? fail + ' FAILED' : 'all passed') + ' (' + (pass + fail) + ' checks)')
 process.exit(fail ? 1 : 0)

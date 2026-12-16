@@ -19515,15 +19515,46 @@ function talkIsEnglish(text) { const t = String(text || ''), lat = (t.match(/[A-
 // how long a pause ends the learner's turn
 function talkPauseMs(text) { return /(ครับ|ค่ะ|คะ|ค่า|จ้ะ|จ้า|นะ)\s*$/.test(String(text || '').trim()) ? TALK.pauseDoneMs : TALK.pauseOpenMs }
 // speak English (notes, corrections, help) so nothing needs reading while driving
-function talkSayEnglish(text, stopRef) {
+// v810 (owner): the learner's voice speed (slider, remembered per device): 0.5x to 1.3x; "again" plays it a little slower
+const TALK_RATE_KEY = 'tt-talk-rate'
+const TALK_VOICE_NOW = { male: true, rate: 0.85 }
+function talkRateNow() { const r = Number(TALK_VOICE_NOW.rate); return Number.isFinite(r) ? Math.min(1.3, Math.max(0.5, r)) : 0.85 }
+function talkRepeatRate() { return Math.max(0.5, talkRateNow() * 0.8) }
+const TALK_EN_VOICES = { male: 'en-US-AndrewNeural', female: 'en-US-AvaNeural' }
+// mixed English + Thai (help, notes, corrections): Thai-script runs in the Thai voice, the rest in an English voice, in order
+// romanization shown with Thai ("ข้าว [khâao]", "ข้าว (khâao)") is for the eyes only: it is never read aloud (owner, 16 Dec)
+function talkStripRoman(text) {
+  return String(text || '').replace(/\[[^\]฀-๿]*\]/g, ' ').replace(/([฀-๿])\s*\(([^()฀-๿]*)\)/g, '$1 ')
+}
+function talkSplitScripts(text) {
+  const out = [], rx = /[฀-๿][฀-๿\s]*/g, t = talkStripRoman(text); let at = 0, m
+  while ((m = rx.exec(t))) { if (m.index > at) out.push({ th: false, text: t.slice(at, m.index) }); out.push({ th: true, text: m[0].trim() }); at = m.index + m[0].length }
+  if (at < t.length) out.push({ th: false, text: t.slice(at) })
+  return out.map(x => ({ th: x.th, text: x.text.replace(/\s+/g, ' ').trim() })).filter(x => x.text && /[A-Za-z0-9฀-๿]/.test(x.text))
+}
+function talkBrowserSay(text, lang, rate) {
   return new Promise(resolve => {
-    try {
-      if (!window.speechSynthesis || !text || (stopRef && stopRef.current)) return resolve(false)
-      const u = new SpeechSynthesisUtterance(String(text).slice(0, 600)); u.lang = 'en-US'; u.rate = 1
-      u.onend = () => resolve(true); u.onerror = () => resolve(false)
-      window.speechSynthesis.speak(u)
-    } catch (e) { resolve(false) }
+    try { if (!window.speechSynthesis) return resolve(false)
+      const u = new SpeechSynthesisUtterance(text); u.lang = lang; u.rate = rate
+      u.onend = () => resolve(true); u.onerror = () => resolve(false); window.speechSynthesis.speak(u) } catch (e) { resolve(false) }
   })
+}
+function talkPlayClip(clip, stopRef) {
+  return new Promise(r => { const a = new Audio('data:audio/mp3;base64,' + clip.audioContent); a.onended = r; a.onerror = r; a.play().catch(r); if (stopRef) stopRef.audio = a })
+}
+async function talkSayEnglish(text, stopRef) {
+  const parts = talkSplitScripts(String(text || '').slice(0, 900))
+  if (!parts.length || (stopRef && stopRef.current)) return false
+  const male = TALK_VOICE_NOW.male, rate = talkRateNow()
+  // fetch every part at once, play each as soon as it and the parts before it are ready
+  const clips = msTtsReady() ? parts.map(p => p.th ? msTtsSynthesize(p.text, 'th', male, rate) : msTtsSynthesize(p.text, 'en', male, 1, male ? TALK_EN_VOICES.male : TALK_EN_VOICES.female)) : parts.map(() => Promise.resolve(null))
+  for (let i = 0; i < parts.length; i++) {
+    if (stopRef && stopRef.current) break
+    const clip = await clips[i]
+    if (clip && clip.audioContent) await talkPlayClip(clip, stopRef)
+    else await talkBrowserSay(parts[i].text, parts[i].th ? 'th-TH' : 'en-US', parts[i].th ? rate : 1)
+  }
+  return true
 }
 // grammar the app's line may always use (particles, negation, aspect, linkers, numbers); every other word must be approved
 const TALK_GRAMMAR_TH = ['ครับ', 'ค่ะ', 'คะ', 'นะ', 'จ้ะ', 'จ๊ะ', 'ล่ะ', 'สิ', 'เถอะ', 'ไหม', 'มั้ย', 'หรือ', 'เปล่า', 'หรือเปล่า', 'ใช่', 'ไม่', 'ไม่ใช่',
@@ -19713,27 +19744,32 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
   const history = st.log.filter(e => e.who === 'app' || e.who === 'you').slice(-20).map(e => (e.who === 'app' ? P.roman.toUpperCase() + ' (you): ' : 'LEARNER: ') + e.text).join('\n')
   const ending = ctx.male ? 'ครับ' : 'ค่ะ / คะ'
   const facts = (st.facts || []).slice(-12)
-  return 'You are ' + P.about + ' Your Thai name is ' + P.name + '. Stay this person all lesson: your own opinions, likes, small stories and humour.\n' +
+  // v810 (speed): the part that is the same every turn of the lesson comes first and is cached; the turn's own part follows the mark
+  const fixed = 'You are ' + P.about + ' Your Thai name is ' + P.name + '. Stay this person all lesson: your own opinions, likes, small stories and humour.\n' +
     'You are chatting in slow, simple spoken Thai with a beginner who is learning Thai, as a warm friend would: a two-way conversation, NOT an interview or a quiz. ' +
     'Listen to what they say, remember it, react like a real person (surprise, laughing, agreeing, teasing gently, telling something of your own), and keep it flowing.\n' +
-    'SCENE: ' + sc.intro + '\n' +
     'REGISTER: ' + (ctx.reg.polite ? 'polite; you are ' + (ctx.male ? 'a man' : 'a woman') + ', end with ' + ending : 'casual, as in these sentences') + '. The lesson\'s own sentences:\n' + ctx.reg.samples.slice(0, 4).join('\n') + '\n' +
     'APPROVED WORDS (in Thai you may use ONLY these, your name ' + P.name + ', particles/fillers such as อ๋อ โอ้ ว้าว ฮ่าๆ อืม เหรอ จริง เนอะ, and numbers; never any other word, even a common one):\n' + ctx.approvedText + '\n' +
+    'LESSON WORDS (when the learner says one correctly in Thai, list it in used_correctly): ' + ctx.focus.map(f => f.thai).join(', ') + '\n' +
+    'HOW TO ANSWER: when the learner has just spoken, FIRST judge what they said as a reply to your last turn: understood = it shows they understood your last turn (a sensible Thai OR English answer counts); ' +
+    'acceptable = understandable and a sensible reply (jokes, questions back and new topics are fine); used_correctly = which lesson words THEY said correctly in Thai; ' +
+    'corrected_thai + reason_en only for a REAL error in their Thai, else ""; learner_fact = anything new they told you about themselves, in a few English words, else "". ' +
+    'THEN write your next turn, at most ' + (TALK.maxWords - 2) + ' words in all: 1. REACT to what they said, in a few words: if they asked you something, ANSWER it as yourself (they may lead the conversation); if they told you something, respond to THAT. Never ignore it. ' +
+    '2. Then TELL or ASK as the turn\'s goal says. Vary how your turns start; do not repeat the shape of your last turn. End your turn with the ONE question mark (?); no other question in the turn. ' +
+    'Keep "english" short and leave "romanization" short too.\n' +
+    'Return JSON only: {"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"","free":false,"thai":"...","english":"...","romanization":"..."} (leave the judging fields out when the learner has not spoken yet).'
+  return fixed + PROMPT_CACHE_MARK +
+    'SCENE: ' + sc.intro + '\n' +
     (facts.length ? 'WHAT THE LEARNER HAS TOLD YOU (remember and use it): ' + facts.join(' | ') + '\n' : '') +
     (history ? 'CONVERSATION SO FAR:\n' + history + '\n' : '') +
-    (last ? 'THE LEARNER JUST SAID: ' + last.answer + '\n(speech recognition: spaces may be missing, small slips are normal; they may answer in English to show they understood)\n' +
-      'FIRST judge it as a reply to your last turn "' + last.line + '": understood = it shows they understood your last turn (a sensible Thai OR English answer counts); acceptable = understandable and a sensible reply (jokes, questions back and new topics are fine); used_correctly = which of these lesson words THEY said correctly in Thai: ' + ctx.focus.map(f => f.thai).join(', ') + '; corrected_thai + reason_en only for a REAL error in their Thai, else ""; learner_fact = anything new they told you about themselves, in a few English words, else "".\n' : '') +
-    'THEN write your next turn, at most ' + (TALK.maxWords - 2) + ' words in all, in this shape:\n' +
-    (last ? '1. REACT to what they said, in a few words: if they asked you something, ANSWER it as yourself (they may lead the conversation); if they told you something, respond to THAT. Never ignore it.\n' : '1. Greet them / open the scene naturally, as yourself.\n') +
-    '2. TELL or ASK: ' + (turn.mode === 'listen'
+    (last ? 'THE LEARNER JUST SAID: ' + last.answer + '\n(speech recognition: spaces may be missing, small slips are normal; they may answer in English to show they understood)\nYour last turn was: "' + last.line + '". Judge it, then write your next turn.\n'
+      : 'The learner has not spoken yet: greet them / open the scene naturally, as yourself.\n') +
+    'THIS TURN\'S GOAL: ' + (turn.mode === 'listen'
       ? 'TELL them something short about yourself or the scene that uses ' + turn.words.map(wordsEn).join(' and ') + ', then ASK ONE question they can only answer if they understood what you told them (yes/no, either/or, or what/where; a short answer is enough).'
       : 'ASK ONE question whose natural answer needs them to SAY ' + turn.words.map(wordsEn).join(', ') + ' (do NOT say it yourself).') +
-    ' Vary how your turns start; do not repeat the shape of your last turn.' +
     (turn.freeOk ? ' If the lesson word would not fit naturally right after what they said, skip it THIS turn only: just react, tell or ask something that keeps the talk going, and set "free": true.' : ' This turn MUST meet that goal (bring the talk round to it naturally).') +
     (st.sceneChanged ? ' This turn starts the new scene.' : '') + '\n' +
-    'End your turn with the ONE question mark (?); no other question in the turn.\n' +
-    (retry ? 'YOUR LAST TRY WAS REJECTED: ' + retry + '. Write a different turn that fixes this.\n' : '') +
-    'Return JSON only: {' + (last ? '"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"",' : '') + '"free":false,"thai":"...","english":"...","romanization":"..."}'
+    (retry ? 'YOUR LAST TRY WAS REJECTED: ' + retry + '. Write a different turn that fixes this.\n' : '')
 }
 function talkHelpPrompt(line, english, question, history, persona) {
   return (persona ? 'You are ' + persona.about + ' You are chatting with a friend who is learning Thai, and they just asked you something in English. Answer like that friend: warm, natural, a little personal, never like a help page or a robot. ' : 'You are a friendly Thai teacher. ') +
@@ -19741,32 +19777,23 @@ function talkHelpPrompt(line, english, question, history, persona) {
     (history ? 'The conversation so far:\n' + history + '\n' : '') +
     'The last Thai line was: ' + line + (english ? ' (' + english + ')' : '') + '\n' +
     (question ? 'Their question: ' + question + '\n' : 'Explain what it means, word by word, and how they could answer.\n') +
-    'Answer exactly what they asked. If it helps, give one simple example in Thai with romanization. Plain text, no markdown, no lists.'
+    'Answer exactly what they asked. Write every Thai word or example in THAI SCRIPT, and put its romanization in square brackets right after it, e.g. ข้าว [khâao] (the app reads the Thai script aloud with a Thai voice, shows the romanization but does not read it, and reads English with an English voice). Plain text, no markdown, no lists.'
 }
 // the app's voice for a line: word groups (Thai spaces) one by one with short pauses; Microsoft voice when the server is set, else the browser voice
 function talkSpeak(text, male, rate, stopRef) {
-  const clean = String(text || '').replace(/[?？!！"“”]/g, '').trim()
+  // v810 (owner: "big pause between words"): the whole line is ONE clip at the learner's speed, so the voice keeps its own rhythm
+  const clean = String(text || '').replace(/[?？!！"“”]/g, '').replace(/\s+/g, ' ').trim()
   return new Promise(async resolve => {
-    const groups = clean.split(/\s+/).filter(Boolean)
+    if (!clean) return resolve(false)
     if (msTtsReady()) {
-      const clips = await Promise.all(groups.map(g => msTtsSynthesize(g, 'th', male, rate)))
-      if (clips.every(c => c && c.audioContent)) {
-        for (let i = 0; i < clips.length; i++) {
-          if (stopRef && stopRef.current) break
-          await new Promise(r => { const a = new Audio('data:audio/mp3;base64,' + clips[i].audioContent); a.onended = r; a.onerror = r; a.play().catch(r); if (stopRef) stopRef.audio = a })
-          if (i < clips.length - 1) await appSleep(rate < 0.6 ? 650 : 400)
-        }
-        return resolve(true)
-      }
+      const clip = await msTtsSynthesize(clean, 'th', male, rate)
+      if (clip && clip.audioContent) { if (!(stopRef && stopRef.current)) await talkPlayClip(clip, stopRef); return resolve(true) }
     }
     try {
       if (!window.speechSynthesis) return resolve(false)
       window.speechSynthesis.cancel()
-      const u = new SpeechSynthesisUtterance(groups.join(' '))
-      u.lang = 'th-TH'; u.rate = rate
       const how = msTtsReady() ? 'browser' : true
-      u.onend = () => resolve(how); u.onerror = () => resolve(false)
-      window.speechSynthesis.speak(u)
+      resolve((await talkBrowserSay(clean, 'th-TH', rate)) ? how : false)
     } catch (e) { resolve(false) }
   })
 }
@@ -19813,6 +19840,11 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   const [showEn, setShowEn] = useState(false)
   const [male, setMale] = useState(() => { try { return localStorage.getItem('tt-talk-voice') !== 'female' } catch (e) { return true } })
   const [saved, setSaved] = useState(null)
+  const [rate, setRate] = useState(() => { try { const r = Number(localStorage.getItem(TALK_RATE_KEY)); return r >= 0.5 && r <= 1.3 ? r : 0.85 } catch (e) { return 0.85 } })
+  TALK_VOICE_NOW.male = male; TALK_VOICE_NOW.rate = rate
+  const changeRate = v => { const r = Math.round(Math.min(1.3, Math.max(0.5, Number(v))) * 100) / 100; setRate(r); TALK_VOICE_NOW.rate = r; try { localStorage.setItem(TALK_RATE_KEY, String(r)) } catch (e) {} }
+  const rateBar = <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--muted)' }}>🐢
+      <input type="range" min="0.5" max="1.3" step="0.05" value={rate} onChange={e => changeRate(e.target.value)} style={{ flex: 1 }} data-talk-rate="1" />🐇 <span style={{ minWidth: 38 }}>{rate.toFixed(2)}x</span></label>
   const recRef = useRef(null), bottomRef = useRef(null)
   const [handsFree, setHandsFree] = useState(() => { try { return localStorage.getItem(TALK_HF_KEY) === 'on' } catch (e) { return false } })
   const hfRef = useRef(handsFree), phaseRef = useRef(phase), answerRef = useRef(''), hf = useRef({ timer: null, quiet: null, base: '', sending: false, lock: null, spokenNotes: 0 })
@@ -19889,7 +19921,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       if (secs > 6) talkEvent(s, 'slow', 'the next line took ' + secs.toFixed(1) + ' s')
       setPhase('talking'); setShowEn(false); rerender()
       if (hfRef.current) await hfSayNotes()
-      talkSpeak(turn.line, ctx.male, TALK.rate, stopRef).then(r => { if (r === 'browser') talkEvent(s, 'voice', 'the server voice gave no audio: the phone voice spoke instead'); hfListen() })
+      talkSpeak(turn.line, ctx.male, talkRateNow(), stopRef).then(r => { if (r === 'browser') talkEvent(s, 'voice', 'the server voice gave no audio: the phone voice spoke instead'); hfListen() })
       return
     }
     setError('The AI could not write an approved line for the next words. Press Send again to retry, or Stop for the report.'); setPhase('talking'); hfAfterError(answerText)
@@ -19926,7 +19958,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     for (const n of notes) {
       if (stopRef.current || !hfRef.current) break
       const m = /^Better: (.*?)(?: — (.*))?$/.exec(n)
-      if (m) { await talkSayEnglish('Better:', stopRef); await talkSpeak(m[1], ctxRef.current.male, TALK.repeatRate, stopRef); if (m[2]) await talkSayEnglish(m[2], stopRef) }   // the Thai in the Thai voice
+      if (m) { await talkSayEnglish('Better:', stopRef); await talkSpeak(m[1], ctxRef.current.male, talkRepeatRate(), stopRef); if (m[2]) await talkSayEnglish(m[2], stopRef) }   // the Thai in the Thai voice
       else await talkSayEnglish(n, stopRef)
     }
   }
@@ -19974,7 +20006,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     const t = stRef.current && stRef.current.turn; if (!t) return
     hfClear(); try { recRef.current && recRef.current.abort() } catch (e) {}
     setAnswer(''); answerRef.current = ''
-    await talkSpeak(t.line, ctxRef.current.male, TALK.repeatRate, stopRef); hfListen()
+    await talkSpeak(t.line, ctxRef.current.male, talkRepeatRate(), stopRef); hfListen()
   }
   async function hfDone(text) {
     if (hf.current.sending || !hfRef.current) return
@@ -20009,7 +20041,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     catch (e) { h = e.talkLimit ? 'The lesson cost limit was reached.' : 'Help is not available right now.' }
     if (q) { s.asked = s.asked || []; s.asked.push({ q, a: h.slice(0, 400), line: t.line }) }
     setHelp(''); s.log.push({ who: 'teacher', text: h }); rerender()
-    if (spoken || hfRef.current) { await talkSayEnglish(h, stopRef); await talkSpeak(t.line, ctxRef.current.male, TALK.repeatRate, stopRef); hfListen() }
+    if (spoken || hfRef.current) { await talkSayEnglish(h, stopRef); await talkSpeak(t.line, ctxRef.current.male, talkRepeatRate(), stopRef); hfListen() }
   }
   async function finish(done) {
     stopRef.current = true; hfClear(); try { recRef.current && recRef.current.abort() } catch (e) {}; hfUnlock(); setListening(false)
@@ -20049,6 +20081,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         {[['Man', true], ['Woman', false]].map(([l, m]) => <button key={l} style={{ ...btn, padding: '6px 10px', borderColor: male === m ? 'var(--gold)' : 'var(--border)' }} onClick={() => { setMale(m); try { localStorage.setItem('tt-talk-voice', m ? 'male' : 'female') } catch (e) {} }}>{l}</button>)}
         {!msTtsReady() && <span style={{ color: 'var(--muted)', fontSize: 11 }}>(phone voice: set your server in Settings → Online copy for the Microsoft voice)</span>}
       </div>
+      <div style={{ fontSize: 13 }}>Voice speed {rateBar}</div>
       {!SR && <div style={{ fontSize: 12, color: 'var(--muted)' }}>This browser has no Thai speech recognition: type your answers.</div>}
       {SR && <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <button style={{ ...btn, alignSelf: 'flex-start', borderColor: handsFree ? '#10b981' : 'var(--border)', color: handsFree ? '#10b981' : 'var(--text)' }} onClick={toggleHandsFree} data-talk-handsfree="1">🚗 Hands-free: {handsFree ? 'on' : 'off'}</button>
@@ -20072,6 +20105,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
           <button style={{ ...btn, padding: '6px 10px', color: '#ef4444' }} onClick={() => finish(false)}>⏹ Stop</button>
         </div>
       </div>
+      {rateBar}
       {handsFree && <div style={{ fontSize: 13, textAlign: 'center', color: listening ? '#10b981' : 'var(--muted)' }}>{phase === 'thinking' ? '…' : listening ? '🎙 Listening: pause when you are done' : '🔈 Speaking'}</div>}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
         {words.focus.map(f => { const p = P[f.thai] || {}; return <span key={f.thai} title={f.english} style={{ fontSize: 12, padding: '2px 7px', borderRadius: 10, border: '1px solid ' + (talkCovered(p) ? '#10b981' : p.listened || p.spoken ? 'var(--gold-dim)' : 'var(--border)'), color: talkCovered(p) ? '#10b981' : 'var(--text-2)' }}>{f.thai} {p.listened ? '👂' : ''}{p.spoken ? '🗣' : ''}</span> })}
@@ -20091,7 +20125,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       {error && <div style={{ color: '#ef4444', fontSize: 13 }}>{error}</div>}
       {phase === 'limit' && <button style={btn} onClick={() => { ctxRef.current.limitUsd += TALK.limitUsd; setError(''); setPhase('talking'); nextTurn(st.log.length && st.log[st.log.length - 1].who === 'you' ? st.log[st.log.length - 1].text : null) }}>Raise the limit by US${TALK.limitUsd.toFixed(2)} and carry on</button>}
       <div style={{ display: 'flex', gap: 6 }}>
-        <button style={btn} disabled={!turn} onClick={() => { stopRef.current = false; talkSpeak(turn.line, ctxRef.current.male, TALK.repeatRate, stopRef) }} title="Repeat, slower">🔁</button>
+        <button style={btn} disabled={!turn} onClick={() => { stopRef.current = false; talkSpeak(turn.line, ctxRef.current.male, talkRepeatRate(), stopRef) }} title="Repeat, slower">🔁</button>
         <button style={btn} disabled={!turn} onClick={() => setShowEn(v => !v)} title="Show romanization and English">Aa</button>
         <button style={btn} disabled={!turn} onClick={askHelp} title="Help in English">❓</button>
         <button style={btn} disabled={!st} onClick={() => { const t = answer.trim(); if (!t) { setError('Type what went wrong in the answer box, then press 🐞.'); return } talkEvent(stRef.current, 'learner_report', t); stRef.current.log.push({ who: 'note', text: '🐞 noted: ' + t }); setAnswer(''); setError(''); rerender() }} title="Report a problem: type it in the box, then press this">🐞</button>

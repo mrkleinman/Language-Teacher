@@ -71,6 +71,12 @@ const T = (id, name, pass, detail) => { n++; if (!pass) fails++; out.push((pass 
   T('G3', 'the per-lesson cost limit stops further requests', limited)
   const prompt = c.ev("talkTurnPrompt({ focus: [{thai:'ข้าว',english:'rice'}], male: true, reg: { polite: true, samples: ['ชอบครับ'] }, approvedText: 'กิน ข้าว' }, { scenes: [{ intro: 'Scene 1: lunch.' }], log: [], sceneChanged: true }, { mode: 'listen', words: ['ข้าว'], scene: 0 }, { answer: 'ชอบ', line: 'ชอบไหม?' }, '')")
   T('G4', 'one turn prompt both judges the answer and writes the next line', /FIRST judge that answer/.test(prompt) && /THEN write your next line/.test(prompt) && /"used_correctly"/.test(prompt) && /MUST contain: ข้าว/.test(prompt))
+  // problems: the learner's 🐞 notes + what the code saw, summarised in the report
+  c.ev("__st.events = []; talkEvent(__st, 'learner_report', 'too fast'); talkEvent(__st, 'rejected', 'not approved: มวย')")
+  const ip = c.ev('talkIssuesPrompt(__st.events)')
+  T('K1', 'the problem summary prompt carries the learner\'s report and the app\'s technical log', /learner_report: too fast/.test(ip) && /rejected: not approved: มวย/.test(ip) && /TECHNICAL/.test(ip))
+  const rep = c.ev("talkReportText({ date: 'd' }, Object.assign(__st, { issuesSummary: 'Voice too fast: lower the rate.' }), [{thai:'ข้าว',english:'rice'}], [], { usd: 0.01, n: 3, byStage: {} })")
+  T('K2', 'the report has a PROBLEMS (technical) section with the summary and the raw log', /PROBLEMS \(technical\):\nVoice too fast/.test(rep) && /learner_report: too fast/.test(rep))
   T('H1', 'progress syncs with the online copy, merged per track', c.ev("cloudIsDataKey('tt-talk-progress') && cloudSpec('tt-talk-progress').kind === 'map'"))
   // Microsoft voices
   T('I1', 'speaking rate → the voice service\'s percent', c.msTtsRate(0.8) === '-20%' && c.msTtsRate(1) === '+0%' && c.msTtsRate(1.25) === '+25%' && c.msTtsRate(0.05) === '-90%')

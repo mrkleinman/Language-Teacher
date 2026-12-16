@@ -19614,6 +19614,17 @@ function talkApplyVerdict(st, turn, verdict, answer) {
   Object.keys(prog).forEach(w => { if (used.some(u => talkForms(w).includes(u.replace(TALK_PUNCT_RX, '')) || u === w) && talkSaid(answer, w)) { prog[w].spoken = true; if (turn && turn.words.includes(w)) prog[w].listened = prog[w].listened || turn.mode === 'speak' } })
   if (v.corrected_thai && String(v.corrected_thai).trim() && !v.acceptable) st.mistakes.push({ said: answer, better: String(v.corrected_thai).trim(), why: String(v.reason_en || '').slice(0, 200) })
 }
+// the lesson's technical log: what the code saw (rejected lines, slow turns, failed requests, voice fallbacks, mic errors)
+// and what the learner reported with 🐞. The report summarises it (one request, T_talk_issues) and lists it raw.
+function talkEvent(st, kind, detail) { if (st) { st.events = st.events || []; st.events.push({ at: new Date().toISOString().slice(11, 19), kind, detail: String(detail || '').slice(0, 300), line: st.turn ? st.turn.line : '' }); if (st.events.length > 200) st.events.shift() } }
+function talkIssuesPrompt(events) {
+  return 'You review a spoken Thai practice app session from a TECHNICAL standpoint for the app\'s developer. Below is the session log: ' +
+    'learner_report = a problem the learner reported in their own words; the other kinds are what the app recorded (rejected = a line the word check refused, ' +
+    'slow = a turn that took long, failed = a request error, voice = the voice fell back, mic = speech recognition trouble).\n' +
+    events.map(e => e.at + ' ' + e.kind + ': ' + e.detail + (e.line ? ' [line: ' + e.line + ']' : '')).join('\n') + '\n' +
+    'Write a short plain-text summary (at most 150 words, no markdown): the problems the learner faced, grouped, each with the likely technical cause from the log ' +
+    '(e.g. speech recognition mishearing, voice too fast, model breaking a rule, slow replies) and one concrete fix to try. Do not invent problems the log does not show.'
+}
 function talkCost(startedAt) {
   let usd = 0, n = 0; const byStage = {}
   AI_LEDGER.forEach(r => { if (/^T_talk/.test(r.stage || '') && r.at >= startedAt && !r.deduped) { usd += r.costUsd || 0; n++; byStage[r.stage] = byStage[r.stage] || { n: 0, usd: 0 }; byStage[r.stage].n++; byStage[r.stage].usd += r.costUsd || 0 } })
@@ -19687,7 +19698,8 @@ function talkSpeak(text, male, rate, stopRef) {
       window.speechSynthesis.cancel()
       const u = new SpeechSynthesisUtterance(groups.join(' '))
       u.lang = 'th-TH'; u.rate = rate
-      u.onend = () => resolve(true); u.onerror = () => resolve(false)
+      const how = msTtsReady() ? 'browser' : true
+      u.onend = () => resolve(how); u.onerror = () => resolve(false)
       window.speechSynthesis.speak(u)
     } catch (e) { resolve(false) }
   })
@@ -19713,6 +19725,8 @@ function talkReportText(track, st, focus, held, cost) {
     'Not yet practised:', ...list(p => !p.listened && !p.spoken).map(x => '  · ' + x),
     'Held back (still new in your words): ' + (held.join(', ') || 'none'), '',
     'Corrections:', ...(st.mistakes.length ? st.mistakes.map(m => '  you said: ' + m.said + '\n  better:   ' + m.better + (m.why ? '\n  why: ' + m.why : '')) : ['  none']), '',
+    'PROBLEMS (technical):', ...(st.issuesSummary ? [st.issuesSummary] : (st.events || []).length ? [] : ['  none reported or recorded']),
+    ...(st.events || []).map(e => '  ' + e.at + ' ' + e.kind + ': ' + e.detail + (e.line ? '  [line: ' + e.line + ']' : '')), '',
     'COST: ' + cost.n + ' requests · US$' + cost.usd.toFixed(4) + ' (≈ S$' + (cost.usd * AI_USD_TO_SGD).toFixed(4) + ')',
     ...Object.entries(cost.byStage).map(([k, v]) => '  ' + k + ': ' + v.n + ' requests · US$' + v.usd.toFixed(4)), '',
     'TRANSCRIPT:', ...st.log.map(e => (e.who === 'app' ? 'APP: ' : e.who === 'you' ? 'YOU: ' : '   ') + e.text + (e.english ? '  — ' + e.english : ''))]
@@ -19764,6 +19778,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   async function nextTurn(answerText) {
     const ctx = ctxRef.current, s = stRef.current
     setPhase('thinking'); setHelp('')
+    const t0 = Date.now()
     const prevTurn = s.turn || null
     const last = answerText != null && prevTurn ? { answer: answerText, line: prevTurn.line } : null
     let verdictDone = false
@@ -19776,6 +19791,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         let out
         try { out = talkParseJson(await talkAsk(ctx, 'T_talk_turn', talkTurnPrompt(ctx, s, turn, verdictDone ? null : last, retry), 500, 0.7)) }
         catch (e) { if (e.talkLimit) { setError('This lesson reached its cost limit (US$' + ctx.limitUsd.toFixed(2) + '). Raise it to carry on, or stop for the report.'); setPhase('limit'); return }
+          talkEvent(s, 'failed', String(e && e.message || e).slice(0, 200))
           setError('The AI request failed: ' + String(e && e.message || e).slice(0, 140)); setPhase('talking'); return }
         if (last && !verdictDone && out) { talkApplyVerdict(s, prevTurn, out, answerText); verdictDone = true
           if (out.corrected_thai && !out.acceptable) s.log.push({ who: 'note', text: 'Better: ' + out.corrected_thai + (out.reason_en ? ' — ' + out.reason_en : '') })
@@ -19784,15 +19800,18 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         const chk = talkCheckLine(out, ctx.lex, turn)
         if (chk.ok) { got = out; break }
         retry = chk.problems.join('; ')
+        talkEvent(s, 'rejected', (out && out.thai ? out.thai + ' — ' : '') + retry)
       }
-      if (!got) { turn.words.forEach(w => { s.progress[w].tries = (s.progress[w].tries || 0) + 1 }); continue }   // this word waits; try the next one
+      if (!got) { talkEvent(s, 'rejected', 'no approved line after ' + (TALK.rewrites + 1) + ' tries for ' + turn.words.join(', ') + ': it waits'); turn.words.forEach(w => { s.progress[w].tries = (s.progress[w].tries || 0) + 1 }); continue }   // this word waits; try the next one
       s.sceneChanged = false
       turn.line = String(got.thai).trim(); turn.english = String(got.english || ''); turn.roman = String(got.romanization || '')
       s.turn = turn
       s.log.push({ who: 'app', text: turn.line, english: turn.english, roman: turn.roman })
       await talkSave(track, s)
+      const secs = (Date.now() - t0) / 1000
+      if (secs > 6) talkEvent(s, 'slow', 'the next line took ' + secs.toFixed(1) + ' s')
       setPhase('talking'); setShowEn(false); rerender()
-      talkSpeak(turn.line, ctx.male, TALK.rate, stopRef)
+      talkSpeak(turn.line, ctx.male, TALK.rate, stopRef).then(r => { if (r === 'browser') talkEvent(s, 'voice', 'the server voice gave no audio: the phone voice spoke instead') })
       return
     }
     setError('The AI could not write an approved line for the next words. Press Send again to retry, or Stop for the report.'); setPhase('talking')
@@ -19808,7 +19827,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     const r = new SR(); recRef.current = r
     r.lang = 'th-TH'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1
     r.onresult = ev => { let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; setAnswer(t) }
-    r.onend = () => setListening(false); r.onerror = () => setListening(false)
+    r.onend = () => setListening(false); r.onerror = ev => { setListening(false); talkEvent(stRef.current, 'mic', 'speech recognition: ' + (ev && ev.error || 'error')) }
     try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}
     setListening(true); r.start()
   }
@@ -19821,6 +19840,11 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   async function finish(done) {
     stopRef.current = true; try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}
     if (stRef.current) { stRef.current.done = !!done; await talkSave(track, stRef.current) }
+    const ev = (stRef.current && stRef.current.events) || []
+    if (ev.length && ctxRef.current) {
+      setPhase('thinking')
+      try { ctxRef.current.limitUsd += 0.05; stRef.current.issuesSummary = String(await talkAsk(ctxRef.current, 'T_talk_issues', talkIssuesPrompt(ev), 500, 0.2)).trim() } catch (e) {}
+    }
     setPhase('report')
   }
   const P = st ? st.progress : {}
@@ -19843,6 +19867,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     <div className="fade-in" style={{ padding: 16, maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h2 style={{ margin: 0 }}>🗣️ Talk practice</h2><button style={btn} onClick={onBack}>Back</button></div>
       <div style={{ fontSize: 13, color: 'var(--muted)' }}>{track.date} · {words.focus.length} lesson words{words.held.length ? ' · ' + words.held.length + ' still new (held back)' : ''}</div>
+      <div style={{ fontSize: 13, lineHeight: 1.5 }}>Something wrong (too fast, a word you don't know, misheard you)? Type it and press 🐞: the report sums up the problems.</div>
       <div style={{ fontSize: 13, lineHeight: 1.5 }}>The app speaks one short Thai line with one question, using only words you have learnt. Answer by voice (🎤) or typing. Each word counts when you have <b>heard</b> it and <b>said</b> it. Ask ❓ for help in English at any time; ⏹ Stop gives your report.</div>
       {!words.focus.length && <div style={{ color: '#ef4444', fontSize: 13 }}>This track has no lesson words you have met yet.</div>}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>Voice:
@@ -19885,6 +19910,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         <button style={btn} disabled={!turn} onClick={() => { stopRef.current = false; talkSpeak(turn.line, ctxRef.current.male, TALK.repeatRate, stopRef) }} title="Repeat, slower">🔁</button>
         <button style={btn} disabled={!turn} onClick={() => setShowEn(v => !v)} title="Show romanization and English">Aa</button>
         <button style={btn} disabled={!turn} onClick={askHelp} title="Help in English">❓</button>
+        <button style={btn} disabled={!st} onClick={() => { const t = answer.trim(); if (!t) { setError('Type what went wrong in the answer box, then press 🐞.'); return } talkEvent(stRef.current, 'learner_report', t); stRef.current.log.push({ who: 'note', text: '🐞 noted: ' + t }); setAnswer(''); setError(''); rerender() }} title="Report a problem: type it in the box, then press this">🐞</button>
       </div>
       <div style={{ display: 'flex', gap: 6 }}>
         {SR && <button style={{ ...btn, background: listening ? '#3a1a1a' : 'var(--surface)', borderColor: listening ? '#ef4444' : 'var(--border)', minWidth: 52 }} disabled={phase !== 'talking'} onClick={mic}>{listening ? '⏺' : '🎤'}</button>}
@@ -21072,7 +21098,7 @@ function anthropicCacheBlocks(text) {
 // v798 (owner, 13 Dec: "a Thai Daily at 40+ cents is not cheap — as cheap as possible") — the JUDGING stages answer without thinking. Haiku thinks before
 // every answer unless told not to, and thinking is billed as output (5x the input price); on a pass / fail verdict over a list of lines it was most of the
 // bill (v723 measured ~85% of the output tokens on the yes-and stages). The writing, rewriting and recovery stages keep their thinking.
-const ANTHROPIC_NO_THINKING_STAGES = /^(T_talk_turn|T_talk_plan|T_talk_help|C_group_eval|E_cue_check|F_naturalness_final|L_final_cue_audit|F_scene_critic|F_main_coherence|CUE_CHECK|NATURALNESS_CHECK)$/
+const ANTHROPIC_NO_THINKING_STAGES = /^(T_talk_turn|T_talk_plan|T_talk_help|T_talk_issues|C_group_eval|E_cue_check|F_naturalness_final|L_final_cue_audit|F_scene_critic|F_main_coherence|CUE_CHECK|NATURALNESS_CHECK)$/
 // v799 — the Thai server run's writing steps, which answer without thinking when the job asks for "Cheaper writing" (TH_CHEAP_WRITER_KEY, on by default)
 const TH_CHEAP_WRITER_STAGES = /^(A_generation|B_generation_retry|H_recovery|G_|O_word_usage|F_scene_polish)/
 const ANTHROPIC_STAGE_EFFORT = Object.freeze({

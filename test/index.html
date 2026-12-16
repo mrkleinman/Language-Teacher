@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v806"/>
+<meta name="app-version" content="v807"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v806';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v806').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v807';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v807').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -3389,9 +3389,50 @@ const TTS_VOICES = {
   // for the man A and Aoede for the woman B); Chirp 3 HD for Hong Kong Cantonese is a Preview, so when Google refuses it the request is repeated once with the Standard voice (ttsSynthesize)
   yue: { languageCode:'yue-HK', male:'yue-HK-Chirp3-HD-Charon', female:'yue-HK-Chirp3-HD-Aoede', fallbackMale:'yue-HK-Standard-B', fallbackFemale:'yue-HK-Standard-A', browserLang:'zh-HK', browserLangs:['zh-HK', 'yue-HK'] },
 }
+// v807 (owner, 16 Dec): Microsoft neural voices, through the learner's own server (/api/tts on the Online copy server: the desktop
+// server). Every spoken line tries these first; when the server is not set, is off, or the voice service fails, the line falls back
+// to the cloud voices below (with a key) or the browser voice, exactly as before. Off switch per device: localStorage tt-ms-voices=off.
+const MS_TTS_VOICES = {
+  th:  { male: 'th-TH-NiwatNeural', female: 'th-TH-PremwadeeNeural' },
+  ja:  { male: 'ja-JP-KeitaNeural', female: 'ja-JP-NanamiNeural' },
+  zh:  { male: 'zh-CN-YunxiNeural', female: 'zh-CN-XiaoxiaoNeural' },
+  yue: { male: 'zh-HK-WanLungNeural', female: 'zh-HK-HiuGaaiNeural' },
+}
+// the server's address (origin) when this device keeps an Online copy on its own server; '' when there is none
+function msTtsServer() {
+  try {
+    if (localStorage.getItem('tt-ms-voices') === 'off') return ''
+    const u = String(localStorage.getItem(CLOUD_URL_KEY) || '').trim().replace(/\/+$/, '')
+    return /^https:\/\/[^\s/]+/.test(u) ? u.replace(/\/api\/sync$/, '') : ''
+  } catch (e) { return '' }
+}
+function msTtsReady() { return !!msTtsServer() }
+// a speakingRate (1 = normal, 0.8 = slower) as the voice service writes it ("-20%")
+function msTtsRate(rate) { const r = Number(rate); const pct = Math.round(((Number.isFinite(r) && r > 0 ? r : 1) - 1) * 100); return (pct >= 0 ? '+' : '-') + Math.min(Math.abs(pct), pct >= 0 ? 99 : 90) + '%' }
+const MS_TTS = { failedAt: 0 }
+// → { audioContent: base64 mp3 } or null. A failure pauses the voice for 60 s (every line then falls back at once, no waiting on a dead server).
+async function msTtsSynthesize(text, langKey, isMale, rate, voiceName) {
+  const base = msTtsServer(), t = String(text || '').trim()
+  if (!base || !t || t.length > 600 || Date.now() - MS_TTS.failedAt < 60000) return null
+  const v = MS_TTS_VOICES[langKey] || MS_TTS_VOICES.th
+  try {
+    const code = await cloudAccessCode()
+    if (!code) return null
+    const r = await fetch(base + '/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lt-access': code },
+      body: JSON.stringify({ text: t, voice: voiceName || (isMale ? v.male : v.female), rate: msTtsRate(rate) }) })
+    if (!r.ok) { MS_TTS.failedAt = Date.now(); return null }
+    const buf = new Uint8Array(await r.arrayBuffer())
+    if (!buf.length) { MS_TTS.failedAt = Date.now(); return null }
+    let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000))
+    return { audioContent: btoa(bin), voice: 'microsoft' }
+  } catch (e) { MS_TTS.failedAt = Date.now(); return null }
+}
 // one cloud request for a line of speech: the voice of the language, and when Google answers without audio (a voice that is not enabled yet, Cantonese Chirp 3 HD is a Preview) the same
 // text once more with the language's fallback voice if it has one. Returns Google's answer ({ audioContent } on success).
 async function ttsSynthesize(key, text, langKey, isMale, rate) {
+  const ms = await msTtsSynthesize(text, langKey, isMale, rate)
+  if (ms) return ms
+  if (!key) return null
   const v = TTS_VOICES[langKey] || TTS_VOICES.th
   const tries = [{ languageCode: v.languageCode, name: isMale ? v.male : v.female }]
   const fb = isMale ? v.fallbackMale : v.fallbackFemale
@@ -16950,7 +16991,7 @@ const CLOUD = { guess: '', running: null, again: false, timer: null, tick: null,
 const CLOUD_FIXED_KEYS = ['tt-vocab', 'tt-tracks', 'tt-ja-vocab', 'tt-ja-tracks', 'tt-zh-vocab', 'tt-zh-tracks', 'tt-yue-vocab', 'tt-yue-tracks',
   'tt-daily-new', 'tt-ja-daily-new', 'tt-zh-daily-new', 'tt-yue-daily-new', 'tt-ja-grammar-srs', 'tt-ja-register', 'tt-completed-lessons', 'tt-listening-v1',
   'tt-listening-attempts-th', 'tt-listening-attempts-ja', 'tt-listening-attempts-zh', 'tt-listening-attempts-yue',
-  'tt-speed', 'tt-listen-speed', 'tt-generation-model', 'tt-th-gen2', 'tt-ja-gen2', 'tt-zh-gen2']
+  'tt-speed', 'tt-listen-speed', 'tt-generation-model', 'tt-th-gen2', 'tt-ja-gen2', 'tt-zh-gen2', 'tt-talk-progress']
 const CLOUD_KEY_SET = new Set(CLOUD_FIXED_KEYS)
 function cloudIsDataKey(key) { return CLOUD_KEY_SET.has(String(key)) }
 // how a key's value is merged: 'list' (items with an id), 'map' (an object of records; depth 2 = lang → track → versions), 'set' (a list of plain values), 'whole'
@@ -16960,6 +17001,7 @@ function cloudSpec(key) {
   if (/^tt-listening-attempts-/.test(key)) return { kind: 'list', idOf: a => a && a.attemptId }
   if (key === 'tt-ja-grammar-srs') return { kind: 'map', depth: 1, newer: ST_PROGRESS_OPTS.newer }
   if (key === 'tt-listening-v1') return { kind: 'map', depth: 2 }
+  if (key === 'tt-talk-progress') return { kind: 'map', depth: 1 }
   if (key === 'tt-completed-lessons') return { kind: 'set' }
   return { kind: 'whole' }
 }
@@ -19474,7 +19516,448 @@ function BeltRankCard({ vocab, onNav, langName }) {
   )
 }
 
-function Dashboard({ vocab, tracks, onNav, onOpenTrack, onDeleteTrack, onOpenConvo, onGenerateConvo }) {
+// ══ v807 — Talk practice (Thai): a spoken lesson that the APP leads ══════════════════════════════════════════════════════
+// Owner (16 Dec): the ChatGPT tutor kept breaking its rules (unapproved words, long lines, ending early, slow). Here the app's
+// code enforces them and the model only writes one short line at a time:
+//   • lesson words = the track's target words the learner has met (a word still 'new' is held back); overdue words first
+//   • the model plans 3–6 linked scenes once; every lesson word belongs to one scene
+//   • each turn = ONE model call that judges the learner's last answer AND writes the next line (fast: no thinking, tiny reply)
+//   • every line is checked in code before it is spoken: only approved words (+ particles / numbers), one short sentence,
+//     one question at the end, the target words present (listening) or absent (speaking); up to 2 rewrites, then the word waits
+//   • each lesson word is tracked LISTENED (understood it in the app's line) and SPOKEN (said it correctly); covered = both;
+//     the lesson does not end while a word is outstanding, unless the learner presses Stop
+//   • voice: the Microsoft voice through the learner's server (slow, word groups with pauses, Repeat is slower); browser voice
+//     when the server is not set; speech in: the browser's recogniser (Thai) or typing
+//   • cost: every request is tagged T_talk_*; the report sums them; a per-lesson limit pauses the lesson
+const TALK_PROGRESS_KEY = 'tt-talk-progress'
+const TALK = { limitUsd: 0.5, maxWords: 12, rewrites: 2, triesPerScene: 3, rate: 0.7, repeatRate: 0.55 }
+// grammar the app's line may always use (particles, negation, aspect, linkers, numbers); every other word must be approved
+const TALK_GRAMMAR_TH = ['ครับ', 'ค่ะ', 'คะ', 'นะ', 'จ้ะ', 'จ๊ะ', 'ล่ะ', 'สิ', 'เถอะ', 'ไหม', 'มั้ย', 'หรือ', 'เปล่า', 'หรือเปล่า', 'ใช่', 'ไม่', 'ไม่ใช่',
+  'จะ', 'ได้', 'แล้ว', 'ก็', 'ยัง', 'อยู่', 'กำลัง', 'เคย', 'ที่', 'ของ', 'และ', 'กับ', 'ให้', 'ด้วย', 'มาก', 'ๆ', 'คือ', 'เป็น', 'มี', 'ไหน', 'อะไร',
+  'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า', 'สิบ', 'ยี่', 'เอ็ด', 'ร้อย', 'พัน']
+const TALK_PUNCT_RX = /[\s?？!！.,，。"'“”‘’…()\-–—:;]/g
+// one vocabulary entry can hold several forms ("ไป / ไปที่", "กิน (ข้าว)"): each Thai form counts
+function talkForms(thai) {
+  return String(thai || '').split(/[\/,;|]|\(|\)/).map(x => x.replace(TALK_PUNCT_RX, '')).filter(x => /[฀-๿]/.test(x))
+}
+function talkLexicon(words) {
+  const set = new Set(); let maxLen = 1
+  ;(words || []).concat(TALK_GRAMMAR_TH).forEach(w => talkForms(typeof w === 'string' ? w : w && w.thai).forEach(f => { set.add(f); if (f.length > maxLen) maxLen = f.length }))
+  return { set, maxLen }
+}
+// cover a Thai line with approved words (fewest unknown characters): → { words, unknown } — unknown = the runs no approved word covers
+function talkCoverLine(text, lex) {
+  const t = String(text || '').replace(TALK_PUNCT_RX, '')
+  const n = t.length, cost = new Array(n + 1).fill(Infinity), back = new Array(n + 1).fill(null)
+  cost[0] = 0
+  for (let i = 0; i < n; i++) {
+    if (cost[i] === Infinity) continue
+    for (let L = Math.min(lex.maxLen, n - i); L >= 1; L--) {
+      const w = t.slice(i, i + L)
+      if (lex.set.has(w) && cost[i] < cost[i + L]) { cost[i + L] = cost[i]; back[i + L] = { from: i, word: w } }
+    }
+    if (/[0-9๐-๙]/.test(t[i]) && cost[i] < cost[i + 1]) { cost[i + 1] = cost[i]; back[i + 1] = { from: i, word: t[i] } }
+    if (cost[i] + 1 < cost[i + 1]) { cost[i + 1] = cost[i] + 1; back[i + 1] = { from: i, unknown: t[i] } }
+  }
+  const words = [], unknown = []; let cur = '', i = n
+  while (i > 0) { const b = back[i]; if (b.unknown) cur = b.unknown + cur; else { if (cur) { unknown.unshift(cur); cur = '' } words.unshift(b.word) } i = b.from }
+  if (cur) unknown.unshift(cur)
+  return { words, unknown }
+}
+// the code check every line passes before it is spoken
+function talkCheckLine(line, lex, turn) {
+  const thai = String((line && line.thai) || '').trim(), problems = []
+  if (!thai) return { ok: false, problems: ['empty line'] }
+  if (/[A-Za-z]/.test(thai)) problems.push('Latin letters in the Thai line')
+  const cover = talkCoverLine(thai, lex)
+  if (cover.unknown.length) problems.push('not approved: ' + cover.unknown.slice(0, 6).join(', '))
+  if (cover.words.length > TALK.maxWords) problems.push('too long (' + cover.words.length + ' words; at most ' + TALK.maxWords + ')')
+  const q = (thai.match(/[?？]/g) || []).length
+  if (q !== 1 || !/[?？]\s*$/.test(thai)) problems.push('must be ONE sentence ending in ONE question mark')
+  const flat = thai.replace(TALK_PUNCT_RX, '')
+  if (turn && turn.mode === 'listen') { const miss = (turn.words || []).filter(w => !talkForms(w).some(f => flat.includes(f))); if (miss.length) problems.push('must contain: ' + miss.join(', ')) }
+  if (turn && turn.mode === 'speak') { const has = (turn.words || []).filter(w => talkForms(w).some(f => flat.includes(f))); if (has.length) problems.push('must NOT say the answer word yourself: ' + has.join(', ')) }
+  return { ok: !problems.length, problems, words: cover.words }
+}
+function talkSaid(text, word) { const flat = String(text || '').replace(TALK_PUNCT_RX, ''); return talkForms(word).some(f => flat.includes(f)) }
+// lesson words from a track + the learner's words: focus (the track's targets the learner has met, overdue first), held back
+// ('new' words), approved (every non-new usable word: what the app's line may use)
+function talkLessonWords(track, vocab) {
+  const today = new Date().toISOString().slice(0, 10)
+  const byThai = new Map(); (vocab || []).forEach(w => { if (w && w.thai) byThai.set(String(w.thai).trim(), w) })
+  const seen = new Set(), focus = [], held = []
+  ;[].concat((track && track.keywords) || [], (track && track.framingWords) || []).forEach(k => {
+    const thai = String((k && (k.thai || k.word)) || '').trim(); if (!thai || seen.has(thai)) return; seen.add(thai)
+    const v = byThai.get(thai)
+    if (v && v.status === 'new') { held.push(thai); return }
+    focus.push({ thai, english: (k && k.english) || (v && v.english) || '', overdue: !!(v && isDueNow(v, today)) })
+  })
+  focus.sort((a, b) => (b.overdue ? 1 : 0) - (a.overdue ? 1 : 0))
+  const approved = (vocab || []).filter(w => w && w.thai && w.status !== 'new' && !w.duplicateOf).map(w => ({ thai: String(w.thai).trim(), english: w.english || '' }))
+  focus.forEach(f => { if (!approved.some(a => a.thai === f.thai)) approved.push({ thai: f.thai, english: f.english }) })
+  return { focus, held, approved }
+}
+function talkParseJson(text) {
+  const t = String(text || '').replace(/^```(?:json)?\s*|\s*```$/g, '').trim()
+  try { return JSON.parse(t) } catch (e) {}
+  const a = t.indexOf('{'), b = t.lastIndexOf('}')
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)) } catch (e) {} }
+  return null
+}
+// the model's scene plan → 3–6 scenes in which every lesson word appears exactly once (missing words fill the scenes; no plan → chunks)
+function talkNormalisePlan(raw, focus) {
+  const all = focus.map(f => f.thai), left = new Set(all), scenes = []
+  ;((raw && raw.scenes) || []).slice(0, 6).forEach((sc, i) => {
+    const words = (sc && Array.isArray(sc.words) ? sc.words : []).map(w => String(w).trim()).filter(w => left.has(w))
+    words.forEach(w => left.delete(w))
+    if (words.length) scenes.push({ title: String((sc && sc.title) || 'Scene ' + (i + 1)).slice(0, 60), intro: String((sc && sc.intro) || '').slice(0, 160), words })
+  })
+  const rest = all.filter(w => left.has(w))
+  if (!scenes.length) { for (let i = 0; i < rest.length; i += 4) scenes.push({ title: 'Scene ' + (scenes.length + 1), intro: '', words: rest.slice(i, i + 4) }) }
+  else rest.forEach((w, i) => scenes[i % scenes.length].words.push(w))
+  scenes.forEach((s, i) => { if (!s.intro) s.intro = 'Scene ' + (i + 1) + ': ' + s.title + '.' })
+  return scenes
+}
+// covered = listened AND spoken
+function talkCovered(p) { return !!(p && p.listened && p.spoken) }
+// the next turn: the current scene's outstanding words (fewest tries first); a word tried TALK.triesPerScene times waits for the
+// review scene at the end; a word not yet listened gets a listening turn (up to 2 words), else a speaking turn. null = all covered.
+function talkNextTurn(st) {
+  const prog = st.progress, out = w => !talkCovered(prog[w])
+  for (let guard = 0; guard < 50; guard++) {
+    const sc = st.scenes[st.sceneIdx]
+    if (!sc) {
+      const remaining = Object.keys(prog).filter(out)
+      if (!remaining.length) return null
+      remaining.forEach(w => { prog[w].tries = 0 })
+      st.scenes.push({ title: 'Review', intro: 'Review: the words still to practise.', words: remaining, review: true })
+      continue
+    }
+    const open = sc.words.filter(w => out(w) && (prog[w].tries || 0) < TALK.triesPerScene).sort((a, b) => (prog[a].tries || 0) - (prog[b].tries || 0))
+    if (!open.length) { st.sceneIdx++; st.sceneChanged = true; continue }
+    const notHeard = open.filter(w => !prog[w].listened)
+    if (notHeard.length) return { mode: 'listen', words: notHeard.slice(0, 2), scene: st.sceneIdx }
+    return { mode: 'speak', words: open.slice(0, 1), scene: st.sceneIdx }
+  }
+  return null
+}
+// a judged answer → the checklist. Spoken only when the word is really in what the learner said (the model cannot invent it).
+function talkApplyVerdict(st, turn, verdict, answer) {
+  const prog = st.progress, v = verdict || {}
+  if (turn) turn.words.forEach(w => { if (prog[w]) prog[w].tries = (prog[w].tries || 0) + 1 })
+  if (turn && turn.mode === 'listen' && v.understood) turn.words.forEach(w => { if (prog[w] && talkSaid(turn.line, w)) prog[w].listened = true })
+  const used = (Array.isArray(v.used_correctly) ? v.used_correctly : []).map(w => String(w).trim())
+  Object.keys(prog).forEach(w => { if (used.some(u => talkForms(w).includes(u.replace(TALK_PUNCT_RX, '')) || u === w) && talkSaid(answer, w)) { prog[w].spoken = true; if (turn && turn.words.includes(w)) prog[w].listened = prog[w].listened || turn.mode === 'speak' } })
+  if (v.corrected_thai && String(v.corrected_thai).trim() && !v.acceptable) st.mistakes.push({ said: answer, better: String(v.corrected_thai).trim(), why: String(v.reason_en || '').slice(0, 200) })
+}
+// the lesson's technical log: what the code saw (rejected lines, slow turns, failed requests, voice fallbacks, mic errors)
+// and what the learner reported with 🐞. The report summarises it (one request, T_talk_issues) and lists it raw.
+function talkEvent(st, kind, detail) { if (st) { st.events = st.events || []; st.events.push({ at: new Date().toISOString().slice(11, 19), kind, detail: String(detail || '').slice(0, 300), line: st.turn ? st.turn.line : '' }); if (st.events.length > 200) st.events.shift() } }
+function talkIssuesPrompt(events) {
+  return 'You review a spoken Thai practice app session from a TECHNICAL standpoint for the app\'s developer. Below is the session log: ' +
+    'learner_report = a problem the learner reported in their own words; the other kinds are what the app recorded (rejected = a line the word check refused, ' +
+    'slow = a turn that took long, failed = a request error, voice = the voice fell back, mic = speech recognition trouble).\n' +
+    events.map(e => e.at + ' ' + e.kind + ': ' + e.detail + (e.line ? ' [line: ' + e.line + ']' : '')).join('\n') + '\n' +
+    'Write a short plain-text summary (at most 150 words, no markdown): the problems the learner faced, grouped, each with the likely technical cause from the log ' +
+    '(e.g. speech recognition mishearing, voice too fast, model breaking a rule, slow replies) and one concrete fix to try. Do not invent problems the log does not show.'
+}
+function talkCost(startedAt) {
+  let usd = 0, n = 0; const byStage = {}
+  AI_LEDGER.forEach(r => { if (/^T_talk/.test(r.stage || '') && r.at >= startedAt && !r.deduped) { usd += r.costUsd || 0; n++; byStage[r.stage] = byStage[r.stage] || { n: 0, usd: 0 }; byStage[r.stage].n++; byStage[r.stage].usd += r.costUsd || 0 } })
+  return { usd, n, byStage }
+}
+async function talkAsk(ctx, stage, prompt, maxTokens, temperature) {
+  if (talkCost(ctx.startedAt).usd >= ctx.limitUsd) { const e = new Error('TALK_LIMIT'); e.talkLimit = true; throw e }
+  const prev = { runId: AI_CTX.runId, runKind: AI_CTX.runKind, trackId: AI_CTX.trackId, controller: AI_CTX.controller }
+  if (!AI_RUN_GEN_MODEL.has(ctx.runId)) AI_RUN_GEN_MODEL.set(ctx.runId, aiRunGenerationModel('talk'))
+  AI_CTX.runId = ctx.runId; AI_CTX.runKind = 'talk'; AI_CTX.trackId = ctx.trackId; AI_CTX.controller = ctx.controller
+  let p
+  try { p = geminiRequest({ apiKey: ctx.apiKey, model: GEMINI_DEFAULT_MODEL, messages: [{ role: 'user', content: prompt }], maxTokens, temperature, stage, dedupe: false }) }
+  finally { Object.assign(AI_CTX, prev) }
+  return await p
+}
+function talkRegister(track) {
+  const lines = ((track && track.pairs) || []).map(p => p && p.thai).filter(Boolean)
+  const polite = lines.filter(l => /(ครับ|ค่ะ|คะ)\s*$/.test(l)).length
+  return { polite: polite >= Math.max(2, lines.length / 3), samples: lines.slice(0, 6) }
+}
+function talkPlanPrompt(focus, reg) {
+  return 'You plan a slow spoken Thai practice lesson for a beginner.\n' +
+    'Group ALL of these lesson words into 3 to 6 linked everyday scenes in a natural order (one situation flowing into the next). Every word in exactly one scene, copied exactly as given.\n' +
+    'LESSON WORDS:\n' + focus.map(f => f.thai + ' = ' + f.english).join('\n') + '\n' +
+    'The lesson\'s own sentences (match their situation and register):\n' + reg.samples.join('\n') + '\n' +
+    'Return JSON only: {"scenes":[{"title":"short English title","intro":"Scene N: one short English sentence that sets the scene","words":["<Thai word>"]}]}'
+}
+function talkTurnPrompt(ctx, st, turn, last, retry) {
+  const sc = st.scenes[turn.scene], wordsEn = w => { const f = ctx.focus.find(x => x.thai === w); return w + (f && f.english ? ' (' + f.english + ')' : '') }
+  const history = st.log.slice(-6).map(e => (e.who === 'app' ? 'YOU: ' : 'LEARNER: ') + e.text).join('\n')
+  const ending = ctx.male ? 'ครับ' : 'ค่ะ / คะ'
+  return 'You are the other person in a slow spoken Thai conversation with a beginner learner. You lead; the learner answers.\n' +
+    'SCENE: ' + sc.intro + '\n' +
+    'REGISTER: ' + (ctx.reg.polite ? 'polite; you are ' + (ctx.male ? 'a man' : 'a woman') + ', end with ' + ending : 'casual, as in these sentences') + '. The lesson\'s own sentences:\n' + ctx.reg.samples.slice(0, 4).join('\n') + '\n' +
+    'APPROVED WORDS (you may use ONLY these, plus particles and numbers; never any other word, even a common one):\n' + ctx.approvedText + '\n' +
+    (history ? 'CONVERSATION SO FAR:\n' + history + '\n' : '') +
+    (last ? 'THE LEARNER JUST ANSWERED: ' + last.answer + '\n(speech recognition: spaces may be missing, small slips are normal)\n' +
+      'FIRST judge that answer to your line "' + last.line + '": understood = it shows they understood your line; acceptable = understandable and a sensible reply (jokes are fine); used_correctly = which of these lesson words THEY said correctly: ' + ctx.focus.map(f => f.thai).join(', ') + '; corrected_thai + reason_en only for a REAL error, else "".\n' : '') +
+    'THEN write your next line: ONE short simple natural sentence (at most ' + (TALK.maxWords - 2) + ' words) that follows what the learner said, ending in ONE question mark (?). ' +
+    (turn.mode === 'listen'
+      ? 'It MUST contain: ' + turn.words.map(wordsEn).join(' and ') + '. Ask a yes/no or either/or question so the learner shows they understood it.'
+      : 'Ask a question whose natural answer needs the learner to SAY: ' + turn.words.map(wordsEn).join(', ') + '. Do NOT say that word yourself.') +
+    (st.sceneChanged ? ' This line starts the new scene.' : '') + '\n' +
+    (retry ? 'YOUR LAST TRY WAS REJECTED: ' + retry + '. Write a different line that fixes this.\n' : '') +
+    'Return JSON only: {' + (last ? '"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"",' : '') + '"thai":"...","english":"...","romanization":"..."}'
+}
+function talkHelpPrompt(line, english, question) {
+  return 'You are a friendly Thai teacher. Answer in ENGLISH, briefly (at most 90 words). The learner is practising and asked for help.\n' +
+    'The last Thai line was: ' + line + (english ? ' (' + english + ')' : '') + '\n' +
+    (question ? 'Their question: ' + question + '\n' : 'Explain what it means, word by word, and how they could answer.\n') +
+    'Give one simple example answer in Thai with romanization. Plain text, no markdown.'
+}
+// the app's voice for a line: word groups (Thai spaces) one by one with short pauses; Microsoft voice when the server is set, else the browser voice
+function talkSpeak(text, male, rate, stopRef) {
+  const clean = String(text || '').replace(/[?？!！"“”]/g, '').trim()
+  return new Promise(async resolve => {
+    const groups = clean.split(/\s+/).filter(Boolean)
+    if (msTtsReady()) {
+      const clips = await Promise.all(groups.map(g => msTtsSynthesize(g, 'th', male, rate)))
+      if (clips.every(c => c && c.audioContent)) {
+        for (let i = 0; i < clips.length; i++) {
+          if (stopRef && stopRef.current) break
+          await new Promise(r => { const a = new Audio('data:audio/mp3;base64,' + clips[i].audioContent); a.onended = r; a.onerror = r; a.play().catch(r); if (stopRef) stopRef.audio = a })
+          if (i < clips.length - 1) await appSleep(rate < 0.6 ? 650 : 400)
+        }
+        return resolve(true)
+      }
+    }
+    try {
+      if (!window.speechSynthesis) return resolve(false)
+      window.speechSynthesis.cancel()
+      const u = new SpeechSynthesisUtterance(groups.join(' '))
+      u.lang = 'th-TH'; u.rate = rate
+      const how = msTtsReady() ? 'browser' : true
+      u.onend = () => resolve(how); u.onerror = () => resolve(false)
+      window.speechSynthesis.speak(u)
+    } catch (e) { resolve(false) }
+  })
+}
+function talkTrackKey(track) { return String((track && (track.id != null ? track.id : track.createdAt)) || 'track') }
+async function talkLoadSaved(track) { try { const all = (await stGet(TALK_PROGRESS_KEY)) || {}; return all[talkTrackKey(track)] || null } catch (e) { return null } }
+async function talkSave(track, st) {
+  try {
+    const all = (await stGet(TALK_PROGRESS_KEY)) || {}
+    all[talkTrackKey(track)] = { progress: st.progress, scenes: st.scenes, sceneIdx: st.sceneIdx, mistakes: st.mistakes.slice(-30), updatedAt: new Date().toISOString() }
+    const keys = Object.keys(all).sort((a, b) => String(all[b].updatedAt).localeCompare(String(all[a].updatedAt)))
+    keys.slice(20).forEach(k => delete all[k])
+    await stSet(TALK_PROGRESS_KEY, all)
+  } catch (e) {}
+}
+function talkReportText(track, st, focus, held, cost) {
+  const P = st.progress, list = f => focus.filter(x => f(P[x.thai] || {})).map(x => x.thai + ' (' + x.english + ')')
+  const lines = ['TALK PRACTICE REPORT · ' + (track.date || '') + ' · ' + new Date().toLocaleString(), '',
+    'Covered (heard and said): ' + list(p => p.listened && p.spoken).length + ' of ' + focus.length,
+    ...list(p => p.listened && p.spoken).map(x => '  ✓ ' + x),
+    'Heard only (say these next time):', ...list(p => p.listened && !p.spoken).map(x => '  · ' + x),
+    'Said only (listen for these):', ...list(p => !p.listened && p.spoken).map(x => '  · ' + x),
+    'Not yet practised:', ...list(p => !p.listened && !p.spoken).map(x => '  · ' + x),
+    'Held back (still new in your words): ' + (held.join(', ') || 'none'), '',
+    'Corrections:', ...(st.mistakes.length ? st.mistakes.map(m => '  you said: ' + m.said + '\n  better:   ' + m.better + (m.why ? '\n  why: ' + m.why : '')) : ['  none']), '',
+    'PROBLEMS (technical):', ...(st.issuesSummary ? [st.issuesSummary] : (st.events || []).length ? [] : ['  none reported or recorded']),
+    ...(st.events || []).map(e => '  ' + e.at + ' ' + e.kind + ': ' + e.detail + (e.line ? '  [line: ' + e.line + ']' : '')), '',
+    'COST: ' + cost.n + ' requests · US$' + cost.usd.toFixed(4) + ' (≈ S$' + (cost.usd * AI_USD_TO_SGD).toFixed(4) + ')',
+    ...Object.entries(cost.byStage).map(([k, v]) => '  ' + k + ': ' + v.n + ' requests · US$' + v.usd.toFixed(4)), '',
+    'TRANSCRIPT:', ...st.log.map(e => (e.who === 'app' ? 'APP: ' : e.who === 'you' ? 'YOU: ' : '   ') + e.text + (e.english ? '  — ' + e.english : ''))]
+  return lines.join('\n')
+}
+
+function TalkPractice({ track, vocab, apiKey, onBack }) {
+  const words = useMemo(() => talkLessonWords(track, vocab), [track, vocab])
+  const [phase, setPhase] = useState('intro')            // intro · planning · talking · thinking · report
+  const [, force] = useState(0); const rerender = () => force(x => x + 1)
+  const stRef = useRef(null), ctxRef = useRef(null), stopRef = useRef({ current: false })
+  const [answer, setAnswer] = useState('')
+  const [listening, setListening] = useState(false)
+  const [error, setError] = useState('')
+  const [help, setHelp] = useState('')
+  const [showEn, setShowEn] = useState(false)
+  const [male, setMale] = useState(() => { try { return localStorage.getItem('tt-talk-voice') !== 'female' } catch (e) { return true } })
+  const [saved, setSaved] = useState(null)
+  const recRef = useRef(null), bottomRef = useRef(null)
+  useEffect(() => { talkLoadSaved(track).then(setSaved) }, [track])
+  useEffect(() => { try { bottomRef.current && bottomRef.current.scrollIntoView({ block: 'end', behavior: 'smooth' }) } catch (e) {} })
+  useEffect(() => () => { stopRef.current = true; try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}; try { recRef.current && recRef.current.abort() } catch (e) {} }, [])
+  const st = stRef.current
+  const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
+
+  function newCtx() {
+    const lex = talkLexicon(words.approved)
+    return { runId: 'talk-' + Date.now(), startedAt: new Date().toISOString(), trackId: talkTrackKey(track), apiKey, controller: aiNewController(),
+      limitUsd: TALK.limitUsd, focus: words.focus, lex, male, reg: talkRegister(track),
+      approvedText: words.approved.map(a => a.thai).join(' ') }
+  }
+  async function start(resume) {
+    setError(''); setHelp(''); stopRef.current = false
+    const ctx = newCtx(); ctxRef.current = ctx
+    if (resume && saved) {
+      stRef.current = { scenes: saved.scenes, sceneIdx: saved.sceneIdx || 0, progress: saved.progress, mistakes: saved.mistakes || [], log: [], sceneChanged: true, last: null }
+      words.focus.forEach(f => { if (!stRef.current.progress[f.thai]) stRef.current.progress[f.thai] = { listened: false, spoken: false, tries: 0 } })
+    } else {
+      setPhase('planning')
+      let raw = null
+      try { raw = talkParseJson(await talkAsk(ctx, 'T_talk_plan', talkPlanPrompt(words.focus, ctx.reg), 1200, 0.5)) } catch (e) { if (e.talkLimit) { setError('The lesson cost limit was reached.'); setPhase('intro'); return } }
+      const progress = {}; words.focus.forEach(f => { progress[f.thai] = { listened: false, spoken: false, tries: 0 } })
+      stRef.current = { scenes: talkNormalisePlan(raw, words.focus), sceneIdx: 0, progress, mistakes: [], log: [], sceneChanged: true, last: null }
+    }
+    stRef.current.log.push({ who: 'note', text: 'Plan: ' + stRef.current.scenes.map(s => s.title).join(' → ') })
+    await nextTurn(null)
+  }
+  // one turn: judge the learner's answer (when there is one) and write the next line, checked in code; up to 2 rewrites
+  async function nextTurn(answerText) {
+    const ctx = ctxRef.current, s = stRef.current
+    setPhase('thinking'); setHelp('')
+    const t0 = Date.now()
+    const prevTurn = s.turn || null
+    const last = answerText != null && prevTurn ? { answer: answerText, line: prevTurn.line } : null
+    let verdictDone = false
+    for (let skip = 0; skip < 4; skip++) {
+      const turn = talkNextTurn(s)
+      if (!turn) { if (last && !verdictDone) talkApplyVerdict(s, prevTurn, null, answerText); await finish(true); return }
+      if (s.sceneChanged) { s.log.push({ who: 'note', text: s.scenes[turn.scene].intro }); }
+      let retry = '', got = null
+      for (let a = 0; a <= TALK.rewrites; a++) {
+        let out
+        try { out = talkParseJson(await talkAsk(ctx, 'T_talk_turn', talkTurnPrompt(ctx, s, turn, verdictDone ? null : last, retry), 500, 0.7)) }
+        catch (e) { if (e.talkLimit) { setError('This lesson reached its cost limit (US$' + ctx.limitUsd.toFixed(2) + '). Raise it to carry on, or stop for the report.'); setPhase('limit'); return }
+          talkEvent(s, 'failed', String(e && e.message || e).slice(0, 200))
+          setError('The AI request failed: ' + String(e && e.message || e).slice(0, 140)); setPhase('talking'); return }
+        if (last && !verdictDone && out) { talkApplyVerdict(s, prevTurn, out, answerText); verdictDone = true
+          if (out.corrected_thai && !out.acceptable) s.log.push({ who: 'note', text: 'Better: ' + out.corrected_thai + (out.reason_en ? ' — ' + out.reason_en : '') })
+          const again = talkNextTurn(s); if (!again) { await talkSave(track, s); await finish(true); return }
+          if (again.mode !== turn.mode || again.words.join() !== turn.words.join()) { Object.assign(turn, again) } }
+        const chk = talkCheckLine(out, ctx.lex, turn)
+        if (chk.ok) { got = out; break }
+        retry = chk.problems.join('; ')
+        talkEvent(s, 'rejected', (out && out.thai ? out.thai + ' — ' : '') + retry)
+      }
+      if (!got) { talkEvent(s, 'rejected', 'no approved line after ' + (TALK.rewrites + 1) + ' tries for ' + turn.words.join(', ') + ': it waits'); turn.words.forEach(w => { s.progress[w].tries = (s.progress[w].tries || 0) + 1 }); continue }   // this word waits; try the next one
+      s.sceneChanged = false
+      turn.line = String(got.thai).trim(); turn.english = String(got.english || ''); turn.roman = String(got.romanization || '')
+      s.turn = turn
+      s.log.push({ who: 'app', text: turn.line, english: turn.english, roman: turn.roman })
+      await talkSave(track, s)
+      const secs = (Date.now() - t0) / 1000
+      if (secs > 6) talkEvent(s, 'slow', 'the next line took ' + secs.toFixed(1) + ' s')
+      setPhase('talking'); setShowEn(false); rerender()
+      talkSpeak(turn.line, ctx.male, TALK.rate, stopRef).then(r => { if (r === 'browser') talkEvent(s, 'voice', 'the server voice gave no audio: the phone voice spoke instead') })
+      return
+    }
+    setError('The AI could not write an approved line for the next words. Press Send again to retry, or Stop for the report.'); setPhase('talking')
+  }
+  async function send() {
+    const a = answer.trim(); if (!a || !stRef.current || phase !== 'talking') return
+    stRef.current.log.push({ who: 'you', text: a }); setAnswer(''); setError('')
+    await nextTurn(a)
+  }
+  function mic() {
+    if (!SR) return
+    if (listening) { try { recRef.current && recRef.current.stop() } catch (e) {}; return }
+    const r = new SR(); recRef.current = r
+    r.lang = 'th-TH'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1
+    r.onresult = ev => { let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; setAnswer(t) }
+    r.onend = () => setListening(false); r.onerror = ev => { setListening(false); talkEvent(stRef.current, 'mic', 'speech recognition: ' + (ev && ev.error || 'error')) }
+    try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}
+    setListening(true); r.start()
+  }
+  async function askHelp() {
+    const s = stRef.current, t = s && s.turn; if (!t) return
+    setHelp('…')
+    try { setHelp(String(await talkAsk(ctxRef.current, 'T_talk_help', talkHelpPrompt(t.line, t.english, answer.trim() && /[a-z]/i.test(answer) ? answer.trim() : ''), 400, 0.3)).trim()) }
+    catch (e) { setHelp(e.talkLimit ? 'The lesson cost limit was reached.' : 'Help is not available right now.') }
+  }
+  async function finish(done) {
+    stopRef.current = true; try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}
+    if (stRef.current) { stRef.current.done = !!done; await talkSave(track, stRef.current) }
+    const ev = (stRef.current && stRef.current.events) || []
+    if (ev.length && ctxRef.current) {
+      setPhase('thinking')
+      try { ctxRef.current.limitUsd += 0.05; stRef.current.issuesSummary = String(await talkAsk(ctxRef.current, 'T_talk_issues', talkIssuesPrompt(ev), 500, 0.2)).trim() } catch (e) {}
+    }
+    setPhase('report')
+  }
+  const P = st ? st.progress : {}
+  const covered = words.focus.filter(f => talkCovered(P[f.thai])).length
+  const btn = { padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', cursor: 'pointer', fontSize: 14, fontWeight: 600 }
+
+  if (phase === 'report' && st) {
+    const cost = talkCost(ctxRef.current.startedAt)
+    const text = talkReportText(track, st, words.focus, words.held, cost)
+    const dl = () => { const b = new Blob([text], { type: 'text/plain' }), u = URL.createObjectURL(b), a = document.createElement('a'); a.href = u; a.download = 'talk-report-' + new Date().toISOString().slice(0, 10) + '.txt'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(u) }
+    return (
+      <div className="fade-in" style={{ padding: 16, maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h2 style={{ margin: 0 }}>{st.done ? '🎉 Every word covered' : 'Lesson stopped'}</h2>
+        <div style={{ fontSize: 13, color: 'var(--muted)' }}>{covered} of {words.focus.length} words heard and said · {cost.n} AI requests · US${cost.usd.toFixed(4)}</div>
+        <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 12, maxHeight: '55vh', overflow: 'auto' }}>{text}</pre>
+        <div style={{ display: 'flex', gap: 8 }}><button style={btn} onClick={dl}>⬇ Download report</button><button style={btn} onClick={onBack}>Done</button></div>
+      </div>)
+  }
+  if (phase === 'intro' || phase === 'planning') return (
+    <div className="fade-in" style={{ padding: 16, maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h2 style={{ margin: 0 }}>🗣️ Talk practice</h2><button style={btn} onClick={onBack}>Back</button></div>
+      <div style={{ fontSize: 13, color: 'var(--muted)' }}>{track.date} · {words.focus.length} lesson words{words.held.length ? ' · ' + words.held.length + ' still new (held back)' : ''}</div>
+      <div style={{ fontSize: 13, lineHeight: 1.5 }}>Something wrong (too fast, a word you don't know, misheard you)? Type it and press 🐞: the report sums up the problems.</div>
+      <div style={{ fontSize: 13, lineHeight: 1.5 }}>The app speaks one short Thai line with one question, using only words you have learnt. Answer by voice (🎤) or typing. Each word counts when you have <b>heard</b> it and <b>said</b> it. Ask ❓ for help in English at any time; ⏹ Stop gives your report.</div>
+      {!words.focus.length && <div style={{ color: '#ef4444', fontSize: 13 }}>This track has no lesson words you have met yet.</div>}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>Voice:
+        {[['Man', true], ['Woman', false]].map(([l, m]) => <button key={l} style={{ ...btn, padding: '6px 10px', borderColor: male === m ? 'var(--gold)' : 'var(--border)' }} onClick={() => { setMale(m); try { localStorage.setItem('tt-talk-voice', m ? 'male' : 'female') } catch (e) {} }}>{l}</button>)}
+        {!msTtsReady() && <span style={{ color: 'var(--muted)', fontSize: 11 }}>(phone voice: set your server in Settings → Online copy for the Microsoft voice)</span>}
+      </div>
+      {!SR && <div style={{ fontSize: 12, color: 'var(--muted)' }}>This browser has no Thai speech recognition: type your answers.</div>}
+      {error && <div style={{ color: '#ef4444', fontSize: 13 }}>{error}</div>}
+      {phase === 'planning' ? <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Spinner size={18} /> Planning the scenes…</div> :
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {saved && !saved.done && <button style={{ ...btn, borderColor: 'var(--gold)', color: 'var(--gold)' }} disabled={!words.focus.length} onClick={() => start(true)}>▶ Resume ({words.focus.filter(f => talkCovered(saved.progress[f.thai])).length}/{words.focus.length} covered)</button>}
+          <button style={{ ...btn, borderColor: 'var(--gold)', color: 'var(--gold)' }} disabled={!words.focus.length} onClick={() => start(false)}>▶ {saved ? 'Start again' : 'Start'}</button>
+        </div>}
+    </div>)
+
+  const turn = st && st.turn
+  return (
+    <div className="fade-in" style={{ padding: 12, maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 10, minHeight: '80vh' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <div style={{ fontSize: 12, color: 'var(--muted)' }}>{st && st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)] ? st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)].title + ' · ' : ''}<b style={{ color: 'var(--gold)' }}>{covered}/{words.focus.length}</b> covered</div>
+        <button style={{ ...btn, padding: '6px 10px', color: '#ef4444' }} onClick={() => finish(false)}>⏹ Stop</button>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+        {words.focus.map(f => { const p = P[f.thai] || {}; return <span key={f.thai} title={f.english} style={{ fontSize: 12, padding: '2px 7px', borderRadius: 10, border: '1px solid ' + (talkCovered(p) ? '#10b981' : p.listened || p.spoken ? 'var(--gold-dim)' : 'var(--border)'), color: talkCovered(p) ? '#10b981' : 'var(--text-2)' }}>{f.thai} {p.listened ? '👂' : ''}{p.spoken ? '🗣' : ''}</span> })}
+      </div>
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto' }}>
+        {(st ? st.log : []).map((e, i) => e.who === 'note'
+          ? <div key={i} style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center', fontStyle: 'italic' }}>{e.text}</div>
+          : <div key={i} style={{ alignSelf: e.who === 'app' ? 'flex-start' : 'flex-end', maxWidth: '85%', background: e.who === 'app' ? 'var(--surface)' : '#1e2a4a', border: '1px solid var(--border)', borderRadius: 12, padding: '8px 12px' }}>
+              <div className="thai" style={{ fontSize: e.who === 'app' ? 22 : 17 }}>{e.text}</div>
+              {e.who === 'app' && i === st.log.length - 1 && showEn && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>{e.roman}{e.roman ? ' · ' : ''}{e.english}</div>}
+            </div>)}
+        {phase === 'thinking' && <div style={{ alignSelf: 'flex-start', display: 'flex', gap: 6, alignItems: 'center', color: 'var(--muted)', fontSize: 12 }}><Spinner size={14} /></div>}
+        <div ref={bottomRef} />
+      </div>
+      {help && <div style={{ background: '#13203a', border: '1px solid #2d3a6b', borderRadius: 10, padding: 10, fontSize: 13, whiteSpace: 'pre-wrap' }}>{help}</div>}
+      {error && <div style={{ color: '#ef4444', fontSize: 13 }}>{error}</div>}
+      {phase === 'limit' && <button style={btn} onClick={() => { ctxRef.current.limitUsd += TALK.limitUsd; setError(''); setPhase('talking'); nextTurn(st.log.length && st.log[st.log.length - 1].who === 'you' ? st.log[st.log.length - 1].text : null) }}>Raise the limit by US${TALK.limitUsd.toFixed(2)} and carry on</button>}
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button style={btn} disabled={!turn} onClick={() => { stopRef.current = false; talkSpeak(turn.line, ctxRef.current.male, TALK.repeatRate, stopRef) }} title="Repeat, slower">🔁</button>
+        <button style={btn} disabled={!turn} onClick={() => setShowEn(v => !v)} title="Show romanization and English">Aa</button>
+        <button style={btn} disabled={!turn} onClick={askHelp} title="Help in English">❓</button>
+        <button style={btn} disabled={!st} onClick={() => { const t = answer.trim(); if (!t) { setError('Type what went wrong in the answer box, then press 🐞.'); return } talkEvent(stRef.current, 'learner_report', t); stRef.current.log.push({ who: 'note', text: '🐞 noted: ' + t }); setAnswer(''); setError(''); rerender() }} title="Report a problem: type it in the box, then press this">🐞</button>
+      </div>
+      <div style={{ display: 'flex', gap: 6 }}>
+        {SR && <button style={{ ...btn, background: listening ? '#3a1a1a' : 'var(--surface)', borderColor: listening ? '#ef4444' : 'var(--border)', minWidth: 52 }} disabled={phase !== 'talking'} onClick={mic}>{listening ? '⏺' : '🎤'}</button>}
+        <input value={answer} onChange={e => setAnswer(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') send() }} placeholder={SR ? 'Speak or type your answer' : 'Type your answer'}
+          className="thai" style={{ flex: 1, minWidth: 0, padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 16 }} />
+        <button style={{ ...btn, borderColor: 'var(--gold)', color: 'var(--gold)' }} disabled={phase !== 'talking' || !answer.trim()} onClick={send}>Send</button>
+      </div>
+    </div>)
+}
+
+function Dashboard({ vocab, tracks, onNav, onOpenTrack, onDeleteTrack, onOpenConvo, onGenerateConvo, onTalk }) {
   // v659 §1 — ONE canonical Revision selection feeds both the Revision and the Listening button
   const revisionCanon = useMemo(() => selectRevisionTargets('th', vocab), [vocab])
   // v781 — the Revision card shows what the next Revision would teach: the words of a track that is still unrated are left out (the Listening button keeps the plain canonical selection)
@@ -19650,6 +20133,8 @@ function Dashboard({ vocab, tracks, onNav, onOpenTrack, onDeleteTrack, onOpenCon
                     </p>
                   </div>
                   {track.rated && <Icon name="check" size={14} color="#10b981" />}
+                  {onTalk && !isListeningTrack(track) && <button onClick={e => { e.stopPropagation(); onTalk(track) }} data-talk-button="1"
+                    style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, padding:'4px 6px' }} title="Talk practice: speak with the app using this track's words">🗣️</button>}
                   <button onClick={e => { e.stopPropagation(); isListeningTrack(track) ? downloadListeningTrack(track) : downloadTrack(track) }}
                     style={{ background:'none', border:'none', cursor:'pointer', color:'var(--muted)', fontSize:14, padding:'4px 6px' }} title="Download track">⬇️</button>
                   <button onClick={e => { e.stopPropagation(); onDeleteTrack(tracks.length-1-i) }}
@@ -20649,7 +21134,7 @@ function anthropicCacheBlocks(text) {
 // v798 (owner, 13 Dec: "a Thai Daily at 40+ cents is not cheap — as cheap as possible") — the JUDGING stages answer without thinking. Haiku thinks before
 // every answer unless told not to, and thinking is billed as output (5x the input price); on a pass / fail verdict over a list of lines it was most of the
 // bill (v723 measured ~85% of the output tokens on the yes-and stages). The writing, rewriting and recovery stages keep their thinking.
-const ANTHROPIC_NO_THINKING_STAGES = /^(C_group_eval|E_cue_check|F_naturalness_final|L_final_cue_audit|F_scene_critic|F_main_coherence|CUE_CHECK|NATURALNESS_CHECK)$/
+const ANTHROPIC_NO_THINKING_STAGES = /^(T_talk_turn|T_talk_plan|T_talk_help|T_talk_issues|C_group_eval|E_cue_check|F_naturalness_final|L_final_cue_audit|F_scene_critic|F_main_coherence|CUE_CHECK|NATURALNESS_CHECK)$/
 // v799 — the Thai server run's writing steps, which answer without thinking when the job asks for "Cheaper writing" (TH_CHEAP_WRITER_KEY, on by default)
 const TH_CHEAP_WRITER_STAGES = /^(A_generation|B_generation_retry|H_recovery|G_|O_word_usage|F_scene_polish)/
 const ANTHROPIC_STAGE_EFFORT = Object.freeze({
@@ -47887,6 +48372,19 @@ function ConvoPlayer({ lines, onSkip, onDone, speed, onSpeedChange, gcpTtsKey, t
     const speakLine = async () => {
       if (cancelRef.current) return
       const isASpeaker = convoLineIsMale(line)
+      // v807: Microsoft voice through the learner's server first; on no audio, the cloud voice / browser voice below
+      if (msTtsReady()) {
+        const msLang = { 'th-TH': 'th', 'ja-JP': 'ja', 'cmn-CN': 'zh', 'yue-HK': 'yue' }[_tts.code] || 'th'
+        const d = await msTtsSynthesize(ttsTextForPair(line), msLang, isASpeaker, Math.min(Math.max(speedRef.current || 0.8, 0.25), 4.0))
+        if (cancelRef.current) return
+        if (d && d.audioContent) {
+          const audio = new Audio('data:audio/mp3;base64,' + d.audioContent)
+          audio.onended = () => { if (!cancelRef.current) setTimeout(() => setLineIdx(i => i + 1), 700) }
+          audio.onerror = () => { if (!cancelRef.current) setTimeout(() => setLineIdx(i => i + 1), 900) }
+          audio.play().catch(() => { if (!cancelRef.current) setTimeout(() => setLineIdx(i => i + 1), 900) })
+          return
+        }
+      }
       // ── Google Cloud TTS (WaveNet: th-TH-Wavenet-B male, th-TH-Wavenet-A female) ──
       if (gcpTtsKey) {
         try {
@@ -49474,29 +49972,36 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
   }
 
   function speakOrWait(text, lang, ms, onDone) {
-    if (!HAS_SPEECH && !gcpTtsKey) {
+    if (!HAS_SPEECH && !gcpTtsKey && !msTtsReady()) {
       setSpeaking(true); startCountdown(ms)
       const t = setTimeout(() => { setSpeaking(false); stopCountdown(); if (!cancelledRef.current) onDone() }, ms)
       return () => clearTimeout(t)
     }
     // ── GCP TTS path for Thai ─────────────────────────────────────────────
-    if (gcpTtsKey && !lang.startsWith('en')) {
+    if ((gcpTtsKey || msTtsReady()) && !lang.startsWith('en')) {
       setSpeaking(true); startCountdown(ms)
-      let cancelled = false; let audioEl = null
+      let cancelled = false; let audioEl = null; let innerCleanup = null
       // Thai marks speaker gender with ครับ; Japanese has no such particle, so speaker
       // role drives the voice instead. Never send Japanese text to a Thai voice.
       // v642: the speaker map decides the voice; the particle only for letter-less legacy lines
       const isMale = _tl === 'th' ? (pair && thaiSpeakerMapGender(pair.speaker) ? thaiSpeakerMapGender(pair.speaker) === 'male' : /ครับ$/.test(text.trim())) : (pair && pair.speaker === 'A')
       ttsSynthesize(gcpTtsKey, text, _tl, isMale, thaiSpeed).then(data => {
         if (cancelled) return
-        if (!data || !data.audioContent) { setSpeaking(false); stopCountdown(); if (!cancelledRef.current) onDone(); return }
+        if (!data || !data.audioContent) {
+          setSpeaking(false); stopCountdown()
+          // no audio (server voice off and no cloud key): the browser voice speaks the line instead of skipping it
+          if (!gcpTtsKey && HAS_SPEECH && !cancelledRef.current) { innerCleanup = speakBrowser(); return }
+          if (!cancelledRef.current) onDone(); return
+        }
         audioEl = new Audio('data:audio/mp3;base64,' + data.audioContent)
         audioEl.onended = () => { setSpeaking(false); stopCountdown(); if (!pausedRef.current && !cancelledRef.current) onDone() }
         audioEl.onerror = () => { setSpeaking(false); stopCountdown(); if (!cancelledRef.current) onDone() }
         audioEl.play()
       }).catch(() => { if (!cancelled) { setSpeaking(false); stopCountdown(); if (!cancelledRef.current) onDone() } })
-      return () => { cancelled = true; if (audioEl) { try { audioEl.pause() } catch(e) {} } setSpeaking(false); stopCountdown() }
+      return () => { cancelled = true; if (audioEl) { try { audioEl.pause() } catch(e) {} } if (innerCleanup) innerCleanup(); setSpeaking(false); stopCountdown() }
     }
+    return speakBrowser()
+    function speakBrowser() {
     // ── Browser TTS fallback ──────────────────────────────────────────────
     try { window.speechSynthesis.cancel() } catch(e) {}
     const utter = new SpeechSynthesisUtterance(text)
@@ -49522,6 +50027,7 @@ function Player({ track, onComplete, onBack, onBookmark, gcpTtsKey, onReviewQual
     utter.onerror = () => { setSpeaking(false); stopCountdown(); if (!cancelledRef.current) onDone() }
     try { window.speechSynthesis.speak(utter) } catch(e) { setSpeaking(false); stopCountdown(); onDone() }
     return () => { try { window.speechSynthesis.cancel() } catch(e) {} setSpeaking(false); stopCountdown() }
+    }
   }
 
   useEffect(() => {
@@ -51924,6 +52430,20 @@ function LessonsView({ vocab, onVocabUpdate, onBack, apiKey }) {
   }
 
   function speak(text, gender, onEnd) {
+    // v807: the Microsoft voice through the learner's server first, the browser voice when there is no audio
+    if (msTtsReady()) {
+      setSpeaking(true)
+      msTtsSynthesize(text, 'th', gender !== 'female', 0.85).then(d => {
+        if (!d || !d.audioContent) { setSpeaking(false); speakBrowser(text, gender, onEnd); return }
+        const a = new Audio('data:audio/mp3;base64,' + d.audioContent)
+        const end = () => { setSpeaking(false); onEnd && onEnd() }
+        a.onended = end; a.onerror = end; a.play().catch(end)
+      })
+      return
+    }
+    speakBrowser(text, gender, onEnd)
+  }
+  function speakBrowser(text, gender, onEnd) {
     if (!window.speechSynthesis) { onEnd && onEnd(); return }
     window.speechSynthesis.cancel()
     const u = new SpeechSynthesisUtterance(text)
@@ -55711,6 +56231,7 @@ function ThaiTeacher({ lang, onSetLang }) {
   const [view, setView] = useState('dashboard')
   const [loading, setLoading] = useState(true)
   const [activeTrack, setActiveTrack] = useState(null)
+  const [talkTrack, setTalkTrack] = useState(null)        // v807 Talk practice
   // Listen First soft gate (shared): which track has already been listened to or skipped.
 
   // Listen First soft gate (shared): which track has already been listened to or skipped.
@@ -56154,6 +56675,7 @@ function ThaiTeacher({ lang, onSetLang }) {
       <main>
         {view === 'dashboard' && <Dashboard vocab={vocab} tracks={tracks} onNav={navigate} onOpenTrack={onOpenTrack} onDeleteTrack={onDeleteTrack}
             onOpenConvo={track => { setActiveTrack(track); setView('convo') }}
+            onTalk={track => { setTalkTrack(track); setView('talk') }}
             onGenerateConvo={(track) => {
               // Use the track's own pairs directly — no generation needed
               const pairs = track.pairs || []
@@ -56167,6 +56689,7 @@ function ThaiTeacher({ lang, onSetLang }) {
               setView('convo')
             }}
             />}
+        {view === 'talk' && talkTrack && <ErrorBoundary><TalkPractice track={talkTrack} vocab={vocab} apiKey={apiKey} onBack={() => { setTalkTrack(null); navigate('dashboard') }} /></ErrorBoundary>}
         {view === 'listening-build' && (
           <div style={{ maxWidth:640, margin:'0 auto', padding:'24px 16px' }}><div style={{ background:'var(--surface)', border:'1px solid var(--border)', borderRadius:14, padding:20, textAlign:'center' }}>
             <div style={{ fontSize:34 }}>🎧</div>
@@ -59574,14 +60097,8 @@ function MandarinLearnWords({ words, gcpTtsKey, onDone, onBack }) {
     setSpeaking(true)
     const done = () => setSpeaking(false)
     try {
-      if (gcpTtsKey) {
-        const v = ttsVoiceFor('zh', false)
-        fetch('https://texttospeech.googleapis.com/v1/text:synthesize?key=' + gcpTtsKey, {
-          method:'POST', headers:{ 'Content-Type':'application/json' },
-          body: JSON.stringify({ input:{ text:w.chinese },      // Hanzi, never pinyin
-            voice:{ languageCode:v.languageCode, name:v.name },
-            audioConfig:{ audioEncoding:'MP3', speakingRate:0.9 } }),
-        }).then(r => r.json()).then(d => {
+      if (gcpTtsKey || msTtsReady()) {
+        ttsSynthesize(gcpTtsKey, w.chinese, 'zh', false, 0.9).then(d => {      // Hanzi, never pinyin (v807: Microsoft voice first, then the cloud voice)
           if (!d || !d.audioContent) { done(); return }
           const a = new Audio('data:audio/mp3;base64,' + d.audioContent)
           audioRef.current = a
@@ -67525,7 +68042,7 @@ function CantoneseLearnWords({ words, gcpTtsKey, onDone, onBack }) {
     setSpeaking(true)
     const done = () => setSpeaking(false)
     try {
-      if (gcpTtsKey) {
+      if (gcpTtsKey || msTtsReady()) {
         ttsSynthesize(gcpTtsKey, ttsTextForWord(w), 'yue', false, 0.9).then(d => {
           if (!d || !d.audioContent) { done(); return }
           const a = new Audio('data:audio/mp3;base64,' + d.audioContent)

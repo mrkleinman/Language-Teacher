@@ -26,9 +26,27 @@ T('D3', 'a reaction turn may leave the lesson word for later only when allowed (
   !c.talkCheckLine({ thai: 'ผมชอบด้วย คุณกินไหมครับ?', free: true }, lex, Object.assign({ freeOk: false }, turn)).ok &&
   !c.talkCheckLine({ thai: 'ผมชอบด้วย คุณกินไหมครับ?' }, lex, Object.assign({ freeOk: true }, turn)).ok)
 T('D4', 'the turn prompt makes the reply react to what the learner said (answer a question, respond to news) before one question',
-  /REACT to what the learner said/.test(src) && /if they asked you something, ANSWER it/.test(src) && /NOT an interviewer/.test(src) && /set "free": true/.test(src))
+  /REACT to what they said/.test(src) && /if they asked you something, ANSWER it/.test(src) && /NOT an interview or a quiz/.test(src) && /set "free": true/.test(src))
 T('D5', 'English typed or spoken goes to the teacher, is answered aloud in English, and is never judged as a Thai answer',
   /if \(talkIsEnglish\(a\)\) \{/.test(src) && /return askHelp\(true, a\)/.test(src) && /s\.log\.push\(\{ who: 'teacher', text: h \}\)/.test(src))
 T('D6', 'a reaction turn does not use up the word\'s tries', /if \(turn && !turn\.free\) turn\.words\.forEach/.test(src))
+
+// v809 (plan approved 16 Dec): a partner character, two-way turns, listening proof, English answers, things to learn, server model
+const pm = c.talkPickPersona(true, 1), pf = c.talkPickPersona(false, 2)
+T('E1', 'the partner is a named person whose gender matches the voice, with a personality and backstory', pm.male === true && /[\u0E00-\u0E7F]/.test(pm.name) && pm.about.length > 40 && pf.male === false && pf.name !== pm.name)
+T('E2', 'the partner\'s name is allowed in the word check (and fillers like อ๋อ / ฮ่าๆ / เหรอ are particles)',
+  c.talkCheckLine({ thai: 'อ๋อ ฮ่าๆ ' + pm.name + ' ชอบข้าว คุณกินไหมครับ?' }, c.talkLexicon([{ thai: 'ชอบ' }, { thai: 'ข้าว' }, { thai: 'คุณ' }, { thai: 'กิน' }, { thai: pm.name }]), null).ok)
+T('E3', 'English: a question or request goes to the partner in English; an English ANSWER is judged as understanding',
+  c.talkEnglishIsRequest('what does that mean') && c.talkEnglishIsRequest('I don\'t understand') && c.talkEnglishIsRequest('is it rice?') && !c.talkEnglishIsRequest('yes, I like rice') && !c.talkEnglishIsRequest('at the gym'))
+const st = { progress: { 'ข้าว': { listened: false, spoken: false, tries: 0 }, 'ชอบ': { listened: false, spoken: false, tries: 0 } }, mistakes: [], facts: [] }
+c.talkApplyVerdict(st, { mode: 'speak', words: ['ชอบ'], line: 'ผมชอบข้าวมาก คุณล่ะ?' }, { understood: true, used_correctly: [], learner_fact: 'goes to the gym every day' }, 'yes, me too')
+T('E4', 'listening proof: understanding a line counts every lesson word in it as heard, in any turn; an English answer never counts as said',
+  st.progress['ข้าว'].listened && st.progress['ชอบ'].listened && !st.progress['ข้าว'].spoken && !st.progress['ชอบ'].spoken)
+T('E5', 'the partner remembers what the learner told it', st.facts[0] === 'goes to the gym every day' && /WHAT THE LEARNER HAS TOLD YOU/.test(src))
+T('E6', 'the turn prompt: the persona, react → tell or ask, the learner may lead, and a tell turn asks something only answerable if understood',
+  /Stay this person all lesson/.test(src) && /they may lead the conversation/.test(src) && /ASK ONE question they can only answer if they understood what you told them/.test(src) && /Vary how your turns start/.test(src))
+T('E7', 'English questions go in the report as things to learn', /'YOU ASKED \(things to learn\):'/.test(src) && /s\.asked\.push\(\{ q, a:/.test(src))
+T('E8', 'talk practice always uses the owner\'s server model, never Gemini', /AI_RUN_GEN_MODEL\.set\(ctx\.runId, aiServerModelId\(\)\)/.test(src) && c.aiServerModelId() !== c.GEMINI_DEFAULT_MODEL && !!c.aiServerModelId())
+T('E9', 'the help answer comes from the partner as a friend, not a help page', /Answer like that friend: warm, natural/.test(src))
 console.log('\n' + (fail ? fail + ' FAILED' : 'all passed') + ' (' + (pass + fail) + ' checks)')
 process.exit(fail ? 1 : 0)

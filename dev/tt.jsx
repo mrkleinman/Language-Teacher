@@ -19528,7 +19528,29 @@ function talkSayEnglish(text, stopRef) {
 // grammar the app's line may always use (particles, negation, aspect, linkers, numbers); every other word must be approved
 const TALK_GRAMMAR_TH = ['ครับ', 'ค่ะ', 'คะ', 'นะ', 'จ้ะ', 'จ๊ะ', 'ล่ะ', 'สิ', 'เถอะ', 'ไหม', 'มั้ย', 'หรือ', 'เปล่า', 'หรือเปล่า', 'ใช่', 'ไม่', 'ไม่ใช่',
   'จะ', 'ได้', 'แล้ว', 'ก็', 'ยัง', 'อยู่', 'กำลัง', 'เคย', 'ที่', 'ของ', 'และ', 'กับ', 'ให้', 'ด้วย', 'มาก', 'ๆ', 'คือ', 'เป็น', 'มี', 'ไหน', 'อะไร',
-  'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า', 'สิบ', 'ยี่', 'เอ็ด', 'ร้อย', 'พัน']
+  'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า', 'สิบ', 'ยี่', 'เอ็ด', 'ร้อย', 'พัน',
+  // v809: a friend's reactions and fillers (particles, not lesson vocabulary)
+  'อ๋อ', 'โอ้', 'ว้าว', 'ฮ่า', 'ฮ่าๆ', 'อืม', 'เออ', 'เหรอ', 'จริง', 'น่ะ', 'ฮะ', 'จ้า', 'เนอะ', 'นี่', 'นั่น']
+// v809: the conversation partner — a person with a name (allowed in every line), a voice to match, a personality and a small backstory
+const TALK_PERSONAS = {
+  male: [
+    { name: 'สมชาย', roman: 'Somchai', about: 'Somchai, 34, a cheerful taxi driver in Bangkok. Loves noodles, Thai boxing on TV and his cat. Hates traffic jams. Jokes a lot and teases gently.' },
+    { name: 'เอก', roman: 'Ek', about: 'Ek, 28, a relaxed gym trainer from Chiang Mai. Into fitness, coffee and weekend trips to the mountains. Easy-going, says "no problem" about everything.' },
+    { name: 'ต้น', roman: 'Ton', about: 'Ton, 41, owns a small street-food shop near the market. Proud of his cooking, a bit of a gossip, always asks if you have eaten.' }],
+  female: [
+    { name: 'นิด', roman: 'Nid', about: 'Nid, 30, a friendly office worker in Bangkok. Loves shopping, Korean dramas and spicy food. Chatty, curious about the learner, laughs easily.' },
+    { name: 'ฝน', roman: 'Fon', about: 'Fon, 26, a nurse from Khon Kaen. Caring, a little bossy about health and sleep, loves her dog and visiting her family.' },
+    { name: 'แพร', roman: 'Prae', about: 'Prae, 37, runs a small café. Calm and warm, loves music and plants, remembers everything people tell her.' }] }
+function talkPickPersona(male, seed) {
+  const list = TALK_PERSONAS[male ? 'male' : 'female'], n = Math.abs(Number(seed) || Date.now())
+  return Object.assign({ male: !!male }, list[n % list.length])
+}
+// the learner wrote or said English: a question / request for the teacher, or an English ANSWER that shows they understood
+function talkEnglishIsRequest(text) {
+  const t = String(text || '').trim().toLowerCase()
+  if (/\?\s*$/.test(t)) return true
+  return /^(what|how|why|which|who|whats|what's|can|could|would|will|do|does|did|is|are|tell me|explain|help|please|say|repeat|i (don'?t|do not|didn'?t) (understand|get|know|catch)|sorry|pardon|huh|meaning|translate|slow)/.test(t)
+}
 const TALK_PUNCT_RX = /[\s?？!！.,，。"'“”‘’…()\-–—:;]/g
 // one vocabulary entry can hold several forms ("ไป / ไปที่", "กิน (ข้าว)"): each Thai form counts
 function talkForms(thai) {
@@ -19640,7 +19662,9 @@ function talkNextTurn(st) {
 function talkApplyVerdict(st, turn, verdict, answer) {
   const prog = st.progress, v = verdict || {}
   if (turn && !turn.free) turn.words.forEach(w => { if (prog[w]) prog[w].tries = (prog[w].tries || 0) + 1 })
-  if (turn && turn.mode === 'listen' && v.understood) turn.words.forEach(w => { if (prog[w] && talkSaid(turn.line, w)) prog[w].listened = true })
+  // heard = they showed they understood a line that contained the word (any turn; a Thai or an English answer)
+  if (turn && v.understood) Object.keys(prog).forEach(w => { if (talkSaid(turn.line, w)) prog[w].listened = true })
+  const fact = String(v.learner_fact || '').trim(); if (fact && fact.length < 160) { st.facts = st.facts || []; if (!st.facts.includes(fact)) st.facts.push(fact); if (st.facts.length > 12) st.facts.shift() }
   const used = (Array.isArray(v.used_correctly) ? v.used_correctly : []).map(w => String(w).trim())
   Object.keys(prog).forEach(w => { if (used.some(u => talkForms(w).includes(u.replace(TALK_PUNCT_RX, '')) || u === w) && talkSaid(answer, w)) { prog[w].spoken = true; if (turn && turn.words.includes(w)) prog[w].listened = prog[w].listened || turn.mode === 'speak' } })
   if (v.corrected_thai && String(v.corrected_thai).trim() && !v.acceptable) st.mistakes.push({ said: answer, better: String(v.corrected_thai).trim(), why: String(v.reason_en || '').slice(0, 200) })
@@ -19664,7 +19688,7 @@ function talkCost(startedAt) {
 async function talkAsk(ctx, stage, prompt, maxTokens, temperature) {
   if (talkCost(ctx.startedAt).usd >= ctx.limitUsd) { const e = new Error('TALK_LIMIT'); e.talkLimit = true; throw e }
   const prev = { runId: AI_CTX.runId, runKind: AI_CTX.runKind, trackId: AI_CTX.trackId, controller: AI_CTX.controller }
-  if (!AI_RUN_GEN_MODEL.has(ctx.runId)) AI_RUN_GEN_MODEL.set(ctx.runId, aiRunGenerationModel('talk'))
+  AI_RUN_GEN_MODEL.set(ctx.runId, aiServerModelId())   // v809 (owner): talk practice always uses the optional server model, never Gemini
   AI_CTX.runId = ctx.runId; AI_CTX.runKind = 'talk'; AI_CTX.trackId = ctx.trackId; AI_CTX.controller = ctx.controller
   let p
   try { p = geminiRequest({ apiKey: ctx.apiKey, model: GEMINI_DEFAULT_MODEL, messages: [{ role: 'user', content: prompt }], maxTokens, temperature, stage, dedupe: false }) }
@@ -19685,29 +19709,35 @@ function talkPlanPrompt(focus, reg) {
 }
 function talkTurnPrompt(ctx, st, turn, last, retry) {
   const sc = st.scenes[turn.scene], wordsEn = w => { const f = ctx.focus.find(x => x.thai === w); return w + (f && f.english ? ' (' + f.english + ')' : '') }
-  const history = st.log.filter(e => e.who !== 'note' && e.who !== 'teacher').slice(-12).map(e => (e.who === 'app' ? 'YOU: ' : 'LEARNER: ') + e.text).join('\n')
+  const P = ctx.persona || talkPickPersona(ctx.male, 0)
+  const history = st.log.filter(e => e.who === 'app' || e.who === 'you').slice(-20).map(e => (e.who === 'app' ? P.roman.toUpperCase() + ' (you): ' : 'LEARNER: ') + e.text).join('\n')
   const ending = ctx.male ? 'ครับ' : 'ค่ะ / คะ'
-  return 'You are having a real, slow spoken Thai conversation with a beginner learner, as a friend would. You are NOT an interviewer reading questions: ' +
-    'listen to what the learner says, remember it, and build on it.\n' +
+  const facts = (st.facts || []).slice(-12)
+  return 'You are ' + P.about + ' Your Thai name is ' + P.name + '. Stay this person all lesson: your own opinions, likes, small stories and humour.\n' +
+    'You are chatting in slow, simple spoken Thai with a beginner who is learning Thai, as a warm friend would: a two-way conversation, NOT an interview or a quiz. ' +
+    'Listen to what they say, remember it, react like a real person (surprise, laughing, agreeing, teasing gently, telling something of your own), and keep it flowing.\n' +
     'SCENE: ' + sc.intro + '\n' +
     'REGISTER: ' + (ctx.reg.polite ? 'polite; you are ' + (ctx.male ? 'a man' : 'a woman') + ', end with ' + ending : 'casual, as in these sentences') + '. The lesson\'s own sentences:\n' + ctx.reg.samples.slice(0, 4).join('\n') + '\n' +
-    'APPROVED WORDS (you may use ONLY these, plus particles and numbers; never any other word, even a common one):\n' + ctx.approvedText + '\n' +
+    'APPROVED WORDS (in Thai you may use ONLY these, your name ' + P.name + ', particles/fillers such as อ๋อ โอ้ ว้าว ฮ่าๆ อืม เหรอ จริง เนอะ, and numbers; never any other word, even a common one):\n' + ctx.approvedText + '\n' +
+    (facts.length ? 'WHAT THE LEARNER HAS TOLD YOU (remember and use it): ' + facts.join(' | ') + '\n' : '') +
     (history ? 'CONVERSATION SO FAR:\n' + history + '\n' : '') +
-    (last ? 'THE LEARNER JUST SAID: ' + last.answer + '\n(speech recognition: spaces may be missing, small slips are normal)\n' +
-      'FIRST judge it as a reply to your line "' + last.line + '": understood = it shows they understood your line; acceptable = understandable and a sensible reply (jokes, questions back and new topics are fine); used_correctly = which of these lesson words THEY said correctly: ' + ctx.focus.map(f => f.thai).join(', ') + '; corrected_thai + reason_en only for a REAL error, else "".\n' : '') +
-    'THEN write your next turn, at most ' + (TALK.maxWords - 2) + ' words in all:\n' +
-    (last ? '1. REACT to what the learner said, in a few words: if they asked you something, ANSWER it; if they told you something, respond to THAT (agree, surprise, a short comment of your own). Never ignore it.\n' : '1. Open the scene naturally.\n') +
-    '2. Then carry the conversation on with ONE question (the only ? in your turn, at the end).\n' +
-    'LESSON GOAL for this turn: ' + (turn.mode === 'listen'
-      ? 'use ' + turn.words.map(wordsEn).join(' and ') + ' in your turn, in a way the learner\'s answer will show they understood.'
-      : 'ask something whose natural answer needs the learner to SAY ' + turn.words.map(wordsEn).join(', ') + ' (do NOT say it yourself).') +
-    (turn.freeOk ? ' If that would not fit naturally right after what the learner said, skip the goal THIS turn only, just react and keep the talk going, and set "free": true.' : ' This turn MUST meet the goal (bring the talk round to it naturally).') +
+    (last ? 'THE LEARNER JUST SAID: ' + last.answer + '\n(speech recognition: spaces may be missing, small slips are normal; they may answer in English to show they understood)\n' +
+      'FIRST judge it as a reply to your last turn "' + last.line + '": understood = it shows they understood your last turn (a sensible Thai OR English answer counts); acceptable = understandable and a sensible reply (jokes, questions back and new topics are fine); used_correctly = which of these lesson words THEY said correctly in Thai: ' + ctx.focus.map(f => f.thai).join(', ') + '; corrected_thai + reason_en only for a REAL error in their Thai, else ""; learner_fact = anything new they told you about themselves, in a few English words, else "".\n' : '') +
+    'THEN write your next turn, at most ' + (TALK.maxWords - 2) + ' words in all, in this shape:\n' +
+    (last ? '1. REACT to what they said, in a few words: if they asked you something, ANSWER it as yourself (they may lead the conversation); if they told you something, respond to THAT. Never ignore it.\n' : '1. Greet them / open the scene naturally, as yourself.\n') +
+    '2. TELL or ASK: ' + (turn.mode === 'listen'
+      ? 'TELL them something short about yourself or the scene that uses ' + turn.words.map(wordsEn).join(' and ') + ', then ASK ONE question they can only answer if they understood what you told them (yes/no, either/or, or what/where; a short answer is enough).'
+      : 'ASK ONE question whose natural answer needs them to SAY ' + turn.words.map(wordsEn).join(', ') + ' (do NOT say it yourself).') +
+    ' Vary how your turns start; do not repeat the shape of your last turn.' +
+    (turn.freeOk ? ' If the lesson word would not fit naturally right after what they said, skip it THIS turn only: just react, tell or ask something that keeps the talk going, and set "free": true.' : ' This turn MUST meet that goal (bring the talk round to it naturally).') +
     (st.sceneChanged ? ' This turn starts the new scene.' : '') + '\n' +
+    'End your turn with the ONE question mark (?); no other question in the turn.\n' +
     (retry ? 'YOUR LAST TRY WAS REJECTED: ' + retry + '. Write a different turn that fixes this.\n' : '') +
-    'Return JSON only: {' + (last ? '"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"",' : '') + '"free":false,"thai":"...","english":"...","romanization":"..."}'
+    'Return JSON only: {' + (last ? '"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"",' : '') + '"free":false,"thai":"...","english":"...","romanization":"..."}'
 }
-function talkHelpPrompt(line, english, question, history) {
-  return 'You are a friendly Thai teacher. Answer in ENGLISH, briefly (at most 90 words), as you would speak it aloud. The learner is in a spoken Thai practice conversation and asked you something in English (speech recognition: words may be slightly off).\n' +
+function talkHelpPrompt(line, english, question, history, persona) {
+  return (persona ? 'You are ' + persona.about + ' You are chatting with a friend who is learning Thai, and they just asked you something in English. Answer like that friend: warm, natural, a little personal, never like a help page or a robot. ' : 'You are a friendly Thai teacher. ') +
+    'Answer in ENGLISH, briefly (at most 90 words), as you would say it aloud. The learner is in a spoken Thai practice conversation (speech recognition: words may be slightly off).\n' +
     (history ? 'The conversation so far:\n' + history + '\n' : '') +
     'The last Thai line was: ' + line + (english ? ' (' + english + ')' : '') + '\n' +
     (question ? 'Their question: ' + question + '\n' : 'Explain what it means, word by word, and how they could answer.\n') +
@@ -19745,7 +19775,8 @@ async function talkLoadSaved(track) { try { const all = (await stGet(TALK_PROGRE
 async function talkSave(track, st) {
   try {
     const all = (await stGet(TALK_PROGRESS_KEY)) || {}
-    all[talkTrackKey(track)] = { progress: st.progress, scenes: st.scenes, sceneIdx: st.sceneIdx, mistakes: st.mistakes.slice(-30), updatedAt: new Date().toISOString() }
+    all[talkTrackKey(track)] = { progress: st.progress, scenes: st.scenes, sceneIdx: st.sceneIdx, mistakes: st.mistakes.slice(-30), persona: st.persona || null,
+      facts: (st.facts || []).slice(-12), asked: (st.asked || []).slice(-30), updatedAt: new Date().toISOString() }
     const keys = Object.keys(all).sort((a, b) => String(all[b].updatedAt).localeCompare(String(all[a].updatedAt)))
     keys.slice(20).forEach(k => delete all[k])
     await stSet(TALK_PROGRESS_KEY, all)
@@ -19761,11 +19792,12 @@ function talkReportText(track, st, focus, held, cost) {
     'Not yet practised:', ...list(p => !p.listened && !p.spoken).map(x => '  · ' + x),
     'Held back (still new in your words): ' + (held.join(', ') || 'none'), '',
     'Corrections:', ...(st.mistakes.length ? st.mistakes.map(m => '  you said: ' + m.said + '\n  better:   ' + m.better + (m.why ? '\n  why: ' + m.why : '')) : ['  none']), '',
+    'YOU ASKED (things to learn):', ...((st.asked || []).length ? st.asked.map(x => '  Q: ' + x.q + '  [after: ' + x.line + ']\n  A: ' + x.a) : ['  nothing']), '',
     'PROBLEMS (technical):', ...(st.issuesSummary ? [st.issuesSummary] : (st.events || []).length ? [] : ['  none reported or recorded']),
     ...(st.events || []).map(e => '  ' + e.at + ' ' + e.kind + ': ' + e.detail + (e.line ? '  [line: ' + e.line + ']' : '')), '',
     'COST: ' + cost.n + ' requests · US$' + cost.usd.toFixed(4) + ' (≈ S$' + (cost.usd * AI_USD_TO_SGD).toFixed(4) + ')',
     ...Object.entries(cost.byStage).map(([k, v]) => '  ' + k + ': ' + v.n + ' requests · US$' + v.usd.toFixed(4)), '',
-    'TRANSCRIPT:', ...st.log.map(e => (e.who === 'app' ? 'APP: ' : e.who === 'you' ? 'YOU: ' : e.who === 'teacher' ? 'TEACHER: ' : '   ') + e.text + (e.english ? '  — ' + e.english : ''))]
+    'TRANSCRIPT:', ...st.log.map(e => (e.who === 'app' ? ((st.persona && st.persona.roman) || 'APP').toUpperCase() + ': ' : e.who === 'you' ? 'YOU: ' : e.who === 'teacher' ? 'TEACHER: ' : '   ') + e.text + (e.english ? '  — ' + e.english : ''))]
   return lines.join('\n')
 }
 
@@ -19791,27 +19823,30 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   const st = stRef.current
   const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
 
-  function newCtx() {
-    const lex = talkLexicon(words.approved)
+  function newCtx(persona) {
+    const lex = talkLexicon(words.approved.concat([{ thai: persona.name }]))
     return { runId: 'talk-' + Date.now(), startedAt: new Date().toISOString(), trackId: talkTrackKey(track), apiKey, controller: aiNewController(),
-      limitUsd: TALK.limitUsd, focus: words.focus, lex, male, reg: talkRegister(track),
+      limitUsd: TALK.limitUsd, focus: words.focus, lex, male, reg: talkRegister(track), persona,
       approvedText: words.approved.map(a => a.thai).join(' ') }
   }
   async function start(resume) {
     setError(''); setHelp(''); stopRef.current = false
     if (hfRef.current) hfLock()
-    const ctx = newCtx(); ctxRef.current = ctx
+    const persona = resume && saved && saved.persona && !!saved.persona.male === !!male ? saved.persona : talkPickPersona(male)
+    const ctx = newCtx(persona); ctxRef.current = ctx
     if (resume && saved) {
-      stRef.current = { scenes: saved.scenes, sceneIdx: saved.sceneIdx || 0, progress: saved.progress, mistakes: saved.mistakes || [], log: [], sceneChanged: true, last: null }
+      stRef.current = { scenes: saved.scenes, sceneIdx: saved.sceneIdx || 0, progress: saved.progress, mistakes: saved.mistakes || [], log: [], sceneChanged: true, last: null,
+        persona, facts: saved.facts || [], asked: saved.asked || [] }
       words.focus.forEach(f => { if (!stRef.current.progress[f.thai]) stRef.current.progress[f.thai] = { listened: false, spoken: false, tries: 0 } })
     } else {
       setPhase('planning')
       let raw = null
       try { raw = talkParseJson(await talkAsk(ctx, 'T_talk_plan', talkPlanPrompt(words.focus, ctx.reg), 1200, 0.5)) } catch (e) { if (e.talkLimit) { setError('The lesson cost limit was reached.'); setPhase('intro'); return } }
       const progress = {}; words.focus.forEach(f => { progress[f.thai] = { listened: false, spoken: false, tries: 0 } })
-      stRef.current = { scenes: talkNormalisePlan(raw, words.focus), sceneIdx: 0, progress, mistakes: [], log: [], sceneChanged: true, last: null }
+      stRef.current = { scenes: talkNormalisePlan(raw, words.focus), sceneIdx: 0, progress, mistakes: [], log: [], sceneChanged: true, last: null, persona, facts: [], asked: [] }
     }
     stRef.current.log.push({ who: 'note', text: 'Plan: ' + stRef.current.scenes.map(s => s.title).join(' → ') })
+    stRef.current.log.push({ who: 'note', text: 'You are talking with ' + persona.roman + ' (' + persona.name + '). ' + persona.about })
     await nextTurn(null)
   }
   // one turn: judge the learner's answer (when there is one) and write the next line, checked in code; up to 2 rewrites
@@ -19873,9 +19908,9 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       setAnswer(''); answerRef.current = ''; setError('')
       const cmd = talkHandsFreeCommand(a)
       if (cmd === 'stop') return finish(false)
-      stRef.current.log.push({ who: 'you', text: a }); rerender()
-      if (cmd === 'repeat') return hfRepeat()
-      return askHelp(true, a)
+      if (cmd === 'repeat') { stRef.current.log.push({ who: 'you', text: a }); rerender(); return hfRepeat() }
+      if (talkEnglishIsRequest(a)) { stRef.current.log.push({ who: 'you', text: a }); rerender(); return askHelp(true, a) }
+      // an English ANSWER: it can show they understood (heard), never that they said the Thai word
     }
     stRef.current.log.push({ who: 'you', text: a }); setAnswer(''); setError('')
     await nextTurn(a)
@@ -19970,8 +20005,9 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     const q = question || (answer.trim() && talkIsEnglish(answer) ? answer.trim() : '')
     const hist = s.log.filter(e => e.who === 'app' || e.who === 'you').slice(-6).map(e => (e.who === 'app' ? 'APP: ' : 'LEARNER: ') + e.text).join('\n')
     let h
-    try { h = String(await talkAsk(ctxRef.current, 'T_talk_help', talkHelpPrompt(t.line, t.english, q, hist), 400, 0.3)).trim() }
+    try { h = String(await talkAsk(ctxRef.current, 'T_talk_help', talkHelpPrompt(t.line, t.english, q, hist, s.persona), 400, 0.5)).trim() }
     catch (e) { h = e.talkLimit ? 'The lesson cost limit was reached.' : 'Help is not available right now.' }
+    if (q) { s.asked = s.asked || []; s.asked.push({ q, a: h.slice(0, 400), line: t.line }) }
     setHelp(''); s.log.push({ who: 'teacher', text: h }); rerender()
     if (spoken || hfRef.current) { await talkSayEnglish(h, stopRef); await talkSpeak(t.line, ctxRef.current.male, TALK.repeatRate, stopRef); hfListen() }
   }
@@ -21102,6 +21138,7 @@ const ANTHROPIC_PRICE_USD_PER_MTOK = Object.freeze({
 const AI_GEN_DEFAULT_PREF = Object.freeze({ model: 'gemini-2.5-flash-lite', limitUsd: 0.25, limitRequests: 300, serverUrl: '' })
 let AI_GEN_PREF = { ...AI_GEN_DEFAULT_PREF }
 let AI_ANTHROPIC_ACCESS = ''
+function aiServerModelId() { return Object.keys(AI_GEN_MODELS).find(k => AI_GEN_MODELS[k].provider === 'anthropic') }   // v809: the optional model the owner's server runs (talk practice always uses it)
 const AI_RUN_GEN_MODEL = new Map()                          // runId → the generation model the run started with
 function aiNormaliseGenPref(p) {
   const v = p && typeof p === 'object' ? p : {}

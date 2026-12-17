@@ -44,7 +44,7 @@ T('E4', 'listening proof: understanding a line counts every lesson word in it as
   st.progress['ข้าว'].listened && st.progress['ชอบ'].listened && !st.progress['ข้าว'].spoken && !st.progress['ชอบ'].spoken)
 T('E5', 'the partner remembers what the learner told it', st.facts[0] === 'goes to the gym every day' && /WHAT THE LEARNER HAS TOLD YOU/.test(src))
 T('E6', 'the turn prompt: the persona, react → tell or ask, the learner may lead, and a tell turn asks something only answerable if understood',
-  /Stay this person all lesson/.test(src) && /they may lead the conversation/.test(src) && /natural answer shows they understood/.test(src) && /Vary how your turns start/.test(src))
+  /Stay this person all lesson/.test(src) && /they may lead the conversation/.test(src) && /natural Thai answer REPEATS the word/.test(src) && /Vary how your turns start/.test(src))
 T('E7', 'English questions go in the report as things to learn', /'YOU ASKED \(things to learn\):'/.test(src) && /s\.asked\.push\(\{ q, a:/.test(src))
 T('E8', 'talk practice always uses the owner\'s server model, never Gemini', /AI_RUN_GEN_MODEL\.set\(ctx\.runId, aiServerModelId\(\)\)/.test(src) && c.aiServerModelId() !== c.GEMINI_DEFAULT_MODEL && !!c.aiServerModelId())
 T('E9', 'the help answer comes from the partner as a friend, not a help page', /Answer like that friend: warm, natural/.test(src))
@@ -81,7 +81,7 @@ const fbm = c.talkFallbackLine({ pairs: [{ thai: 'พี่ซ้อมกับ
 T('H2', 'after a failed rewrite: a short reaction in Ton\'s own gender, never a lesson sentence, not the same twice in a row',
   fbm.fallback && /ครับ/.test(fbm.thai) && !/ค่ะ|คะ|หนู/.test(fbm.thai) && /คะ/.test(fbf.thai) && !/ครับ/.test(fbf.thai) &&
   c.talkFallbackLine({}, c.talkLexicon([]), [{ who: 'app', text: fbm.thai }], true).thai !== fbm.thai)
-T('H3', 'the lesson word is optional, with a nudge after a few turns without one', /turn\.nudge = \(s\.sinceWord \|\| 0\) >= TALK\.nudgeAfter/.test(src) && /Do this NOW, in this turn/.test(src) && /talkPickCandidate\(out, ctx\.lex, turn\.words\)/.test(src))
+T('H3', 'the lesson word is optional, with a nudge after a few turns without one', /turn\.nudge = \(s\.sinceWord \|\| 0\) >= TALK\.nudgeAfter/.test(src) && /Do this NOW, in this turn/.test(src) && /talkPickCandidate\(out, ctx\.lex, turn\.words, s\.log\)/.test(src))
 
 // v812 (17 Dec report): Send button, English "report", a missing clip is never skipped
 T('I1', 'the Send button no longer passes the tap event as the answer', /onClick=\{\(\) => send\(\)\}>Send<\/button>/.test(src) && !/onClick=\{send\}/.test(src))
@@ -101,4 +101,5 @@ T('J4', 'four candidate lines per request: the first that passes the word check,
 const s5 = { progress: { 'ข่าว': { listened: true, spoken: false, tries: 0 }, 'ลง': { listened: false, spoken: false, tries: 0 } }, mistakes: [], facts: [] }
 c.talkApplyVerdict(s5, { mode: 'speak', words: ['ข่าว'], line: 'วันนี้มีข่าวอะไรไหมครับ' }, { understood: true, acceptable: true, used_correctly: [] }, 'วันนี้ผมไม่มีข่าวอะไรครับ')
 T('J5', 'a lesson word that is really in the learner\'s text counts as said even when the judge forgot to list it', s5.progress['ข่าว'].spoken && !s5.progress['ลง'].spoken && /log: \(st\.log \|\| \[\]\)\.slice\(-40\)/.test(src))
+T('J6', 'a laugh/filler opener is dropped when a recent line already had one', c.talkTrimFiller('ฮ่าๆ ซ้อมไหมครับ', [{ who: 'app', text: 'โอ้ เก่งจัง' }]) === 'ซ้อมไหมครับ' && c.talkTrimFiller('ฮ่าๆ ซ้อมไหมครับ', [{ who: 'app', text: 'ซ้อมไหมครับ' }]) === 'ฮ่าๆ ซ้อมไหมครับ')
 process.exit(fail ? 1 : 0)

@@ -19572,7 +19572,9 @@ const TALK_GRAMMAR_TH = ['ครับ', 'ค่ะ', 'คะ', 'นะ', 'จ�
   'จะ', 'ได้', 'แล้ว', 'ก็', 'ยัง', 'อยู่', 'กำลัง', 'เคย', 'ที่', 'ของ', 'และ', 'กับ', 'ให้', 'ด้วย', 'มาก', 'ๆ', 'คือ', 'เป็น', 'มี', 'ไหน', 'อะไร',
   'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า', 'สิบ', 'ยี่', 'เอ็ด', 'ร้อย', 'พัน',
   // v809: a friend's reactions and fillers (particles, not lesson vocabulary)
-  'อ๋อ', 'โอ้', 'ว้าว', 'ฮ่า', 'ฮ่าๆ', 'อืม', 'เออ', 'เหรอ', 'จริง', 'น่ะ', 'ฮะ', 'จ้า', 'เนอะ', 'นี่', 'นั่น']
+  'อ๋อ', 'โอ้', 'ว้าว', 'ฮ่า', 'ฮ่าๆ', 'อืม', 'เออ', 'เหรอ', 'จริง', 'น่ะ', 'ฮะ', 'จ้า', 'เนอะ', 'นี่', 'นั่น',
+  // v813: more short reactions so the partner does not repeat the same few (owner, 17 Dec)
+  'โห', 'อ้าว', 'เอ๊ะ', 'อุ๊ย', 'ว้า', 'งั้นเหรอ', 'จริงดิ', 'ใช่เลย', 'เหมือนกัน', 'เหมือนกันเลย', 'ดีจัง', 'เก่งจัง', 'แย่จัง', 'ไม่เป็นไร', 'โอเค', 'เข้าใจแล้ว', 'น่าสนใจ', 'เยี่ยม', 'สุดยอด', 'เจ๋ง', 'ตายแล้ว', 'ไม่จริงน่า', 'เลย']
 // v809: the conversation partner — a person with a name (allowed in every line), a voice to match, a personality and a small backstory
 const TALK_PERSONAS = {
   male: [
@@ -19655,13 +19657,25 @@ function talkCheckFree(line, lex) {
   if (cover.words.length > TALK.hardMaxWords) problems.push('far too long (' + cover.words.length + ' words): keep it to about 8')
   return { ok: !problems.length, problems, words: cover.words }
 }
+// v813 (owner: the ฮ่าๆ / โอ้ / ว้าว / อ๋อ openers repeat): a reaction opener is dropped when either of the last two app lines already used one
+const TALK_OPENERS = ['ฮ่าๆ', 'ฮ่า', 'โอ้', 'ว้าว', 'อ๋อ', 'อืม', 'เออ']
+function talkTrimFiller(thai, log) {
+  const t = String(thai || '').trim(), first = t.split(/\s+/)[0]
+  if (!TALK_OPENERS.includes(first) || t === first) return t
+  const recent = (log || []).filter(e => e.who === 'app').slice(-4)
+  const used = recent.some(e => TALK_OPENERS.some(o => String(e.text || '').includes(o)))
+  return used ? t.slice(first.length).trim() : t
+}
 // every candidate (the model's main line + up to 3 more) through the word check: the first that passes, preferring one that holds the lesson word
-function talkPickCandidate(out, lex, words) {
+function talkPickCandidate(out, lex, words, log) {
   const cands = out && out.thai ? [out].concat(Array.isArray(out.more) ? out.more.filter(m => m && m.thai) : []) : []
   const ok = [], problems = []
   cands.forEach(c => { const chk = talkCheckFree(c, lex); if (chk.ok) ok.push(c); else problems.push(chk.problems[0]) })
-  const withWord = ok.find(c => (words || []).some(w => talkSaid(c.thai, w)))
-  const line = withWord || ok[0] || null
+  const recentOpen = (log || []).filter(e => e.who === 'app').slice(-4).some(e => TALK_OPENERS.some(o => String(e.text || '').includes(o)))
+  const plain = c => !TALK_OPENERS.some(o => String(c.thai).includes(o))
+  const pool = recentOpen && ok.some(plain) ? ok.filter(plain) : ok   // v813: no new laugh/filler while one was used lately
+  const withWord = pool.find(c => (words || []).some(w => talkSaid(c.thai, w)))
+  const line = withWord || pool[0] || null
   return { line: line ? { thai: line.thai, english: line.english, romanization: line.romanization || '' } : null, problems: problems.length ? problems : ['no line'] }
 }
 // when even the rewrite uses an unlearnt word: a short reaction in Ton's own voice (his gender), not a lesson sentence, never twice in a row
@@ -19734,7 +19748,7 @@ function talkNextTurn(st) {
     const open = sc.words.filter(w => out(w) && (prog[w].tries || 0) < TALK.triesPerScene).sort((a, b) => (prog[a].tries || 0) - (prog[b].tries || 0))
     if (!open.length) { st.sceneIdx++; st.sceneChanged = true; continue }
     const notHeard = open.filter(w => !prog[w].listened)
-    if (notHeard.length) return { mode: 'listen', words: notHeard.slice(0, 1), scene: st.sceneIdx }   // v811: one lesson word per turn (two made odd lines)
+    if (notHeard.length) return { mode: 'listen', words: notHeard.slice(0, 1), scene: st.sceneIdx }   // one lesson word per turn (a test with two per turn looped and sounded robotic)   // v811: one lesson word per turn (two made odd lines)
     return { mode: 'speak', words: open.slice(0, 1), scene: st.sceneIdx }
   }
   return null
@@ -19809,13 +19823,13 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
     'You are chatting in slow, simple spoken Thai with a beginner who is learning Thai, as a warm friend would: a two-way conversation, NOT an interview or a quiz. ' +
     'Listen to what they say, remember it, react like a real person (surprise, laughing, agreeing, teasing gently, telling something of your own), and keep it flowing.\n' +
     'REGISTER: ' + (ctx.reg.polite ? 'polite; you are ' + (ctx.male ? 'a man' : 'a woman') + ', end with ' + ending : 'casual, as in these sentences') + '. The lesson\'s own sentences:\n' + ctx.reg.samples.slice(0, 4).join('\n') + '\n' +
-    'APPROVED WORDS (in Thai you may use ONLY these, your name ' + P.name + ', particles/fillers such as อ๋อ โอ้ ว้าว ฮ่าๆ อืม เหรอ จริง เนอะ, and numbers; never any other word, even a common one):\n' + ctx.approvedText + '\n' +
+    'APPROVED WORDS (in Thai you may use ONLY these, your name ' + P.name + ', short reactions and particles from the list, and numbers; never any other word, even a common one):\n' + ctx.approvedText + '\n' +
     'LESSON WORDS (when the learner says one correctly in Thai, list it in used_correctly): ' + ctx.focus.map(f => f.thai).join(', ') + '\n' +
     'HOW TO ANSWER: when the learner has just spoken, FIRST judge what they said as a reply to your last turn: understood = it shows they understood your last turn (a sensible Thai OR English answer counts); ' +
     'acceptable = understandable and a sensible reply (jokes, questions back and new topics are fine); used_correctly = which lesson words THEY said correctly in Thai (speech recognition may write a wrong tone mark, e.g. ซ่อม for ซ้อม: count the word as said when the meaning fits); ' +
     'corrected_thai + reason_en only for a REAL slip a person would make (grammar, a wrong word); speech recognition often garbles words (digits, nonsense, a word that sounds like the right one): then leave corrected_thai empty, never guess a different word, and write reason_en to the learner as "you";  learner_fact = anything new they told you about themselves, in a few English words, else "". ' +
     'THEN write your next turn: SHORT, about 8 words, never more than ' + (TALK.maxWords - 2) + ' words in all: 1. REACT to what they said, in a few words: if they asked you something, ANSWER it as yourself (they may lead the conversation); if they told you something, respond to THAT. Never ignore it. ' +
-    '2. Then add something of your own (a short story, an opinion, a joke) OR ask something. A question is welcome but NOT needed every time (at most one). Vary how your turns start; do not repeat the shape of your last turn. It is a chat between friends, not a lesson. ' +
+    '2. Then add something of your own (a short story, an opinion, a joke) OR ask something. A question is welcome but NOT needed every time (at most one). Vary how your turns start; do not repeat the shape of your last turn. Most turns (at least half) have NO interjection at all: react by picking up what they said (e.g. echo it back as a question, like ตอนเย็นเหรอครับ) in 2 to 4 words. Never use the same opening reaction as in your last 4 turns, at most one interjection per line, and never repeat or rephrase an earlier question: each turn moves to a small new topic built on their answer. It is a chat between friends, not a lesson. ' +
     'Keep "english" short and leave "romanization" short too.\n' +
     'Write 4 DIFFERENT next turns (4 to 8 words each, using only approved words; the last one the simplest, with the most basic words). Every turn must make sense on its own: if the lesson word does not fit naturally (e.g. ลง, แทน), use it inside a natural everyday phrase or leave it out of that turn. If the learner asked or told you something, every turn answers or reacts to it first. ' +
     'Return JSON only: {"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"","free":false,"thai":"...","english":"...","romanization":"...","more":[{"thai":"...","english":"..."},{"thai":"...","english":"..."},{"thai":"...","english":"..."}]} (leave the judging fields out when the learner has not spoken yet).'
@@ -19825,10 +19839,10 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
     (history ? 'CONVERSATION SO FAR:\n' + history + '\n' : '') +
     (last ? 'THE LEARNER JUST SAID: ' + last.answer + '\n(speech recognition: spaces may be missing, small slips are normal; they may answer in English to show they understood)\nYour last turn was: "' + last.line + '". Judge it, then write your next turn.\n'
       : 'The learner has not spoken yet: greet them / open the scene naturally, as yourself.\n') +
-    'LESSON WORD FOR THIS TURN: ' + turn.words.map(wordsEn).join(', ') + (turn.mode === 'listen'
-      ? ' (USE IT in your line, and end with a short question whose natural answer shows they understood it, e.g. a yes/no or either-or question).'
+    (turn.words.length > 1 ? 'LESSON WORDS FOR THIS TURN (use BOTH in one natural question if they fit together, e.g. "ใส่ผ้าพันมือก่อนซ้อมไหมครับ" → "ใส่ผ้าพันมือก่อนซ้อมครับ"; else just the first): ' : 'LESSON WORD FOR THIS TURN: ') + turn.words.map(wordsEn).join(', ') + (turn.mode === 'listen'
+      ? ' (USE IT in a short question whose natural Thai answer REPEATS the word, e.g. "วันนี้ซ้อมไหมครับ" → "ซ้อมครับ", so one exchange covers it: they hear it and say it).'
       : ' (they have heard it: ask something whose natural answer is THIS word, so THEY say it, e.g. "ซ้อมไหมครับ" so they answer "ซ้อมครับ"; do not say the word yourself).') +
-    (turn.nudge ? ' Do this NOW, in this turn, after a short reaction to what they said.' : ' Use it if it fits what they just said; otherwise keep the chat going.') +
+    (turn.nudge ? ' Do this NOW, in this turn, after a short reaction (a few words) to what they said. No side topics: every turn brings in a lesson word. If they just answered without the word (e.g. only ใช่ครับ), ask once, naturally, for the fuller answer.' : ' Use it if it fits what they just said; otherwise keep the chat going.') +
     (st.sceneChanged ? ' This turn starts the new scene.' : '') + '\n' +
     (retry ? 'YOUR LAST TRY WAS REJECTED: ' + retry + '. Write a different turn that fixes this.\n' : '')
 }
@@ -19989,13 +20003,14 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
           if (out.corrected_thai && !out.acceptable) s.log.push({ who: 'note', text: 'Better: ' + out.corrected_thai + (out.reason_en ? ' — ' + out.reason_en : '') })
           const again = talkNextTurn(s); if (!again) { await talkSave(track, s); await finish(true); return }
           /* v811: the line is checked against the words it was asked to use (switching the goal here rejected 5 of 6 first tries) */ }
-        const pick = talkPickCandidate(out, ctx.lex, turn.words)   // v812: up to 4 candidate lines per request; the first that passes (one with the lesson word preferred)
+        const pick = talkPickCandidate(out, ctx.lex, turn.words, s.log)   // v812: up to 4 candidate lines per request; the first that passes (one with the lesson word preferred)
         if (pick.line) { got = pick.line; break }
         retry = pick.problems.join('; ')
         talkEvent(s, 'rejected', (out && out.thai ? out.thai + ' — ' : '') + retry)
       }
       if (!got) { got = talkFallbackLine(track, ctx.lex, s.log, ctx.male); talkEvent(s, 'rejected', 'no approved line after ' + (TALK.rewrites + 1) + ' tries: a ready-made line was used (' + got.thai + ')') }
       s.sceneChanged = false
+      got.thai = talkTrimFiller(got.thai, s.log)
       turn.line = String(got.thai).trim(); turn.english = String(got.english || ''); turn.roman = String(got.romanization || '')
       turn.free = !turn.words.some(w => talkSaid(turn.line, w)); s.lastFree = turn.free
       s.sinceWord = turn.free ? (s.sinceWord || 0) + 1 : 0

@@ -41,7 +41,7 @@ const T = (id, name, pass, detail) => { n++; if (!pass) fails++; out.push((pass 
   c.__st = st
   const t1 = J(c.ev('talkNextTurn(__st)'))
   T('E1', 'first turn of a scene is a listening turn on its words', t1.mode === 'listen' && t1.words.length >= 1, t1)
-  c.ev("var __t = talkNextTurn(__st); __t.line = 'คุณชอบ' + __t.words.join('') + 'ไหม?'; talkApplyVerdict(__st, __t, { understood: true, acceptable: true, used_correctly: [] }, 'ชอบ')")
+  c.ev("var __t = talkNextTurn(__st); __t.line = 'คุณชอบ' + __t.words.join('') + 'ไหม?'; talkApplyVerdict(__st, __t, { understood: true, acceptable: true, used_correctly: [] }, 'ใช่ครับ')")
   T('E2', 'understood listening answer marks the line\'s words listened (not spoken)', c.ev('__t.words.every(w => __st.progress[w].listened && !__st.progress[w].spoken)'))
   c.ev("talkApplyVerdict(__st, null, { used_correctly: ['อร่อย', 'ข้าว'] }, 'อร่อยมาก')")
   T('F1', 'spoken only when the word is really in what the learner said (the model cannot invent it)', c.ev("__st.progress['อร่อย'].spoken === true && __st.progress['ข้าว'].spoken === false"))

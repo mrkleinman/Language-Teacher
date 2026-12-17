@@ -19693,7 +19693,7 @@ function talkNextTurn(st) {
     const open = sc.words.filter(w => out(w) && (prog[w].tries || 0) < TALK.triesPerScene).sort((a, b) => (prog[a].tries || 0) - (prog[b].tries || 0))
     if (!open.length) { st.sceneIdx++; st.sceneChanged = true; continue }
     const notHeard = open.filter(w => !prog[w].listened)
-    if (notHeard.length) return { mode: 'listen', words: notHeard.slice(0, 2), scene: st.sceneIdx }
+    if (notHeard.length) return { mode: 'listen', words: notHeard.slice(0, 1), scene: st.sceneIdx }   // v811: one lesson word per turn (two made odd lines)
     return { mode: 'speak', words: open.slice(0, 1), scene: st.sceneIdx }
   }
   return null
@@ -19769,7 +19769,7 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
     'HOW TO ANSWER: when the learner has just spoken, FIRST judge what they said as a reply to your last turn: understood = it shows they understood your last turn (a sensible Thai OR English answer counts); ' +
     'acceptable = understandable and a sensible reply (jokes, questions back and new topics are fine); used_correctly = which lesson words THEY said correctly in Thai; ' +
     'corrected_thai + reason_en only for a REAL error in their Thai, else ""; learner_fact = anything new they told you about themselves, in a few English words, else "". ' +
-    'THEN write your next turn, at most ' + (TALK.maxWords - 2) + ' words in all: 1. REACT to what they said, in a few words: if they asked you something, ANSWER it as yourself (they may lead the conversation); if they told you something, respond to THAT. Never ignore it. ' +
+    'THEN write your next turn: SHORT, about 8 words, never more than ' + (TALK.maxWords - 2) + ' words in all: 1. REACT to what they said, in a few words: if they asked you something, ANSWER it as yourself (they may lead the conversation); if they told you something, respond to THAT. Never ignore it. ' +
     '2. Then TELL or ASK as the turn\'s goal says. Vary how your turns start; do not repeat the shape of your last turn. End your turn with the ONE question mark (?); no other question in the turn. ' +
     'Keep "english" short and leave "romanization" short too.\n' +
     'Return JSON only: {"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"","free":false,"thai":"...","english":"...","romanization":"..."} (leave the judging fields out when the learner has not spoken yet).'
@@ -19932,7 +19932,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         if (last && !verdictDone && out) { talkApplyVerdict(s, prevTurn, out, answerText); verdictDone = true
           if (out.corrected_thai && !out.acceptable) s.log.push({ who: 'note', text: 'Better: ' + out.corrected_thai + (out.reason_en ? ' — ' + out.reason_en : '') })
           const again = talkNextTurn(s); if (!again) { await talkSave(track, s); await finish(true); return }
-          if (again.mode !== turn.mode || again.words.join() !== turn.words.join()) { Object.assign(turn, again) } }
+          /* v811: the line is checked against the words it was asked to use (switching the goal here rejected 5 of 6 first tries) */ }
         const chk = talkCheckLine(out, ctx.lex, turn)
         if (chk.ok) { got = out; break }
         retry = chk.problems.join('; ')

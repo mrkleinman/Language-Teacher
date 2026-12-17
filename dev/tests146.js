@@ -55,7 +55,7 @@ T('F1', 'an explanation is split by script, in order: English parts for the Engl
   parts.map(x => x.th ? 'T' : 'E').join('') === 'ETETE' && parts[1].text === 'ข้าว' && parts[3].text === 'กินข้าว ไหม')
 T('F2', 'English parts use an English Microsoft voice that matches the partner; Thai parts the Thai voice at the learner\'s speed',
   /TALK_EN_VOICES = \{ male: 'en-US-AndrewNeural', female: 'en-US-AvaNeural' \}/.test(src) && /p\.th \? msTtsSynthesize\(p\.text, 'th', male, rate\)/.test(src))
-T('F3', 'a Thai line is ONE clip (no gaps between words) at the learner\'s speed', /const clip = await msTtsSynthesize\(clean, 'th', male, rate\)/.test(src) && !/groups\.map\(g => msTtsSynthesize/.test(src))
+T('F3', 'a Thai line plays phrase by phrase (split only at its own spaces, never between words), all fetched at once, with a short even gap', /phrases\.map\(p => msTtsSynthesize\(p, 'th', male, rate\)\)/.test(src) && /phraseGapMs: 180/.test(src))
 c.ev('TALK_VOICE_NOW.rate = 1.1')
 T('F4', 'the speed slider: 0.5x to 1.3x, remembered; "again" is a little slower', c.talkRateNow() === 1.1 && Math.abs(c.talkRepeatRate() - 0.88) < 1e-9 && /const TALK_RATE_KEY = 'tt-talk-rate'/.test(src) && /type="range" min="0.5" max="1.3"/.test(src))
 c.ev('TALK_VOICE_NOW.rate = 9')
@@ -63,5 +63,13 @@ T('F5', 'an out-of-range speed is clamped', c.talkRateNow() === 1.3)
 const sp = c.talkSplitScripts('It means rice: ข้าว [khâao], as in กินข้าว (gin khâao). OK?')
 T('F6', 'romanization is shown but never read aloud: [..] or (..) after Thai is skipped by the voices', sp.map(x => x.text).join('|') === 'It means rice:|ข้าว|, as in|กินข้าว|. OK?' && /put its romanization in square brackets right after it/.test(src))
 T('F7', 'the fixed part of the turn prompt is cached (faster, cheaper): it ends at the cache mark before the scene and history', /return fixed \+ PROMPT_CACHE_MARK \+/.test(src))
+
+// v811 (owner, 17 Dec): start at scene 1 at once, Thai "I don't understand / again" is a request, intro not read aloud, speed in the report
+T('G1', 'a Thai request anywhere in a short utterance: help or repeat, never judged as an answer',
+  c.talkThaiRequest('พูดอีกครั้งผมไม่เข้าใจคุณพูดอะไรครับ') === 'help' && c.talkThaiRequest('พูดอีกครั้งได้ไหมครับ') === 'repeat' && c.talkThaiRequest('ช้าๆหน่อยครับ') === 'repeat' && c.talkThaiRequest('ผมซ้อมมวยทุกวันครับ') === null && /const thReq = talkIsEnglish\(a\) \? null : talkThaiRequest\(a\)/.test(src))
+const lp = c.talkLocalPlan({ topicTitle: 'At the gym' }, [1,2,3,4,5,6,7].map(i => ({ thai: 'w' + i })))
+T('G2', 'no planning request: scenes come from the track topic at once, every word in one scene', lp.scenes.length === 2 && lp.scenes[0].words.length === 5 && /At the gym/.test(lp.scenes[0].intro) && !/await talkAsk\(ctx, 'T_talk_plan'/.test(src))
+T('G3', 'the partner intro and scene notes are not read aloud (only corrections are)', /scene notes stay on screen, never read aloud/.test(src))
+T('G4', 'the report shows how long replies and the voice took', /'SPEED: '/.test(src) && /the voice took ' \+ vs\.toFixed\(1\)/.test(src))
 console.log('\n' + (fail ? fail + ' FAILED' : 'all passed') + ' (' + (pass + fail) + ' checks)')
 process.exit(fail ? 1 : 0)

@@ -19494,11 +19494,20 @@ function BeltRankCard({ vocab, onNav, langName }) {
 //     when the server is not set; speech in: the browser's recogniser (Thai) or typing
 //   • cost: every request is tagged T_talk_*; the report sums them; a per-lesson limit pauses the lesson
 const TALK_PROGRESS_KEY = 'tt-talk-progress'
-const TALK = { limitUsd: 0.5, maxWords: 16, rewrites: 2, triesPerScene: 3, rate: 0.7, repeatRate: 0.55,
+const TALK = { limitUsd: 0.5, maxWords: 16, rewrites: 1, triesPerScene: 3, rate: 0.7, repeatRate: 0.55,
   // hands-free (v808): after the learner pauses, send — sooner when the answer sounds finished (ends in a polite particle)
-  pauseDoneMs: 1300, pauseOpenMs: 2600, quietRepeatMs: 12000 }
+  phraseGapMs: 180, pauseDoneMs: 1300, pauseOpenMs: 2600, quietRepeatMs: 12000 }
 const TALK_HF_KEY = 'tt-talk-handsfree'
 // what the learner said, as a hands-free command (Thai, because the mic listens in Thai), or null for a real answer
+// v811 (owner, 17 Dec: "พูดอีกครั้ง ผมไม่เข้าใจ…" was judged as an answer and the talk moved on): a short Thai request for help or a repeat,
+// anywhere in what the learner said, typed or spoken, is a request and never a Thai answer
+function talkThaiRequest(text) {
+  const t = String(text || '').replace(/[\s.?!,，。？！]/g, '')
+  if (!t || t.length > 60 || !/[\u0E00-\u0E7F]/.test(t)) return null
+  if (/ไม่เข้าใจ|แปลว่า(อะไร)?|หมายความว่า|หมายถึงอะไร|อะไรนะ|ไม่รู้เรื่อง/.test(t)) return 'help'
+  if (/พูดอีก(ครั้ง|ที|รอบ)|อีกที|อีกครั้ง|พูดใหม่|พูดช้า|ช้าๆ|ช้าลง|ฟังไม่ทัน|ไม่ได้ยิน/.test(t)) return 'repeat'
+  return null
+}
 function talkHandsFreeCommand(text) {
   const en = String(text || '').toLowerCase().replace(/[.?!,]/g, ' ').replace(/\s+/g, ' ').trim()
   if (/^(please )?(say (it|that) )?(again|one more time)( please)?$|^repeat( (it|that))?( please)?$|^(say (it|that) )?(more )?slow(er|ly)?( please)?$|^(can you )?(say|repeat) (it|that)( again)?( (more )?slowly)?( please)?$/.test(en)) return 'repeat'
@@ -19731,6 +19740,12 @@ function talkRegister(track) {
   const polite = lines.filter(l => /(ครับ|ค่ะ|คะ)\s*$/.test(l)).length
   return { polite: polite >= Math.max(2, lines.length / 3), samples: lines.slice(0, 6) }
 }
+function talkLocalPlan(track, focus) {
+  const topic = String((track && (track.topicTitle || track.sceneTitle || track.title)) || '').trim() || 'everyday life'
+  const scenes = []
+  for (let i = 0; i < focus.length; i += 5) scenes.push({ title: scenes.length ? 'More about ' + topic : topic, intro: 'Scene ' + (scenes.length + 1) + ': a chat about ' + topic + '.', words: focus.slice(i, i + 5).map(f => f.thai) })
+  return { scenes }
+}
 function talkPlanPrompt(focus, reg) {
   return 'You plan a slow spoken Thai practice lesson for a beginner.\n' +
     'Group ALL of these lesson words into 3 to 6 linked everyday scenes in a natural order (one situation flowing into the next). Every word in exactly one scene, copied exactly as given.\n' +
@@ -19780,20 +19795,33 @@ function talkHelpPrompt(line, english, question, history, persona) {
     'Answer exactly what they asked. Write every Thai word or example in THAI SCRIPT, and put its romanization in square brackets right after it, e.g. ข้าว [khâao] (the app reads the Thai script aloud with a Thai voice, shows the romanization but does not read it, and reads English with an English voice). Plain text, no markdown, no lists.'
 }
 // the app's voice for a line: word groups (Thai spaces) one by one with short pauses; Microsoft voice when the server is set, else the browser voice
-function talkSpeak(text, male, rate, stopRef) {
-  // v810 (owner: "big pause between words"): the whole line is ONE clip at the learner's speed, so the voice keeps its own rhythm
+function talkSpeak(text, male, rate, stopRef, onStart) {
+  // v810: one clip per phrase. v811 (owner, 17 Dec: the flow was hard to follow): a Thai line is split at its own spaces (phrase breaks),
+  // every phrase is fetched at once and played as soon as it is ready, with a short even pause (no pauses between words inside a phrase)
   const clean = String(text || '').replace(/[?？!！"“”]/g, '').replace(/\s+/g, ' ').trim()
+  const phrases = clean.split(' ').filter(Boolean)
+  let started = false; const start = () => { if (!started) { started = true; try { onStart && onStart() } catch (e) {} } }
   return new Promise(async resolve => {
     if (!clean) return resolve(false)
     if (msTtsReady()) {
-      const clip = await msTtsSynthesize(clean, 'th', male, rate)
-      if (clip && clip.audioContent) { if (!(stopRef && stopRef.current)) await talkPlayClip(clip, stopRef); return resolve(true) }
+      const jobs = phrases.map(p => msTtsSynthesize(p, 'th', male, rate))
+      const first = await jobs[0]
+      if (first && first.audioContent) {
+        for (let i = 0; i < jobs.length; i++) {
+          if (stopRef && stopRef.current) break
+          const clip = i ? await jobs[i] : first
+          if (!clip || !clip.audioContent) continue
+          start(); await talkPlayClip(clip, stopRef)
+          if (i < jobs.length - 1) await appSleep(TALK.phraseGapMs)
+        }
+        return resolve(true)
+      }
     }
     try {
       if (!window.speechSynthesis) return resolve(false)
       window.speechSynthesis.cancel()
       const how = msTtsReady() ? 'browser' : true
-      resolve((await talkBrowserSay(clean, 'th-TH', rate)) ? how : false)
+      start(); resolve((await talkBrowserSay(clean, 'th-TH', rate)) ? how : false)
     } catch (e) { resolve(false) }
   })
 }
@@ -19822,6 +19850,8 @@ function talkReportText(track, st, focus, held, cost) {
     'YOU ASKED (things to learn):', ...((st.asked || []).length ? st.asked.map(x => '  Q: ' + x.q + '  [after: ' + x.line + ']\n  A: ' + x.a) : ['  nothing']), '',
     'PROBLEMS (technical):', ...(st.issuesSummary ? [st.issuesSummary] : (st.events || []).length ? [] : ['  none reported or recorded']),
     ...(st.events || []).map(e => '  ' + e.at + ' ' + e.kind + ': ' + e.detail + (e.line ? '  [line: ' + e.line + ']' : '')), '',
+    'SPEED: ' + ((st.timings || []).length ? 'writing a reply ' + (st.timings.reduce((a, b) => a + b, 0) / st.timings.length).toFixed(1) + ' s on average (slowest ' + Math.max(...st.timings).toFixed(1) + ' s)' : 'no turns') +
+      ((st.voiceTimings || []).length ? ' · voice starts after ' + (st.voiceTimings.reduce((a, b) => a + b, 0) / st.voiceTimings.length).toFixed(1) + ' s on average' : ''), '',
     'COST: ' + cost.n + ' requests · US$' + cost.usd.toFixed(4) + ' (≈ S$' + (cost.usd * AI_USD_TO_SGD).toFixed(4) + ')',
     ...Object.entries(cost.byStage).map(([k, v]) => '  ' + k + ': ' + v.n + ' requests · US$' + v.usd.toFixed(4)), '',
     'TRANSCRIPT:', ...st.log.map(e => (e.who === 'app' ? ((st.persona && st.persona.roman) || 'APP').toUpperCase() + ': ' : e.who === 'you' ? 'YOU: ' : e.who === 'teacher' ? 'TEACHER: ' : '   ') + e.text + (e.english ? '  — ' + e.english : ''))]
@@ -19871,13 +19901,11 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         persona, facts: saved.facts || [], asked: saved.asked || [] }
       words.focus.forEach(f => { if (!stRef.current.progress[f.thai]) stRef.current.progress[f.thai] = { listened: false, spoken: false, tries: 0 } })
     } else {
-      setPhase('planning')
-      let raw = null
-      try { raw = talkParseJson(await talkAsk(ctx, 'T_talk_plan', talkPlanPrompt(words.focus, ctx.reg), 1200, 0.5)) } catch (e) { if (e.talkLimit) { setError('The lesson cost limit was reached.'); setPhase('intro'); return } }
+      // v811 (owner: "it takes way too long to start"): no planning request; the scenes come from the track's own topic, so scene 1 starts at once
+      const raw = talkLocalPlan(track, words.focus)
       const progress = {}; words.focus.forEach(f => { progress[f.thai] = { listened: false, spoken: false, tries: 0 } })
       stRef.current = { scenes: talkNormalisePlan(raw, words.focus), sceneIdx: 0, progress, mistakes: [], log: [], sceneChanged: true, last: null, persona, facts: [], asked: [] }
     }
-    stRef.current.log.push({ who: 'note', text: 'Plan: ' + stRef.current.scenes.map(s => s.title).join(' → ') })
     stRef.current.log.push({ who: 'note', text: 'You are talking with ' + persona.roman + ' (' + persona.name + '). ' + persona.about })
     await nextTurn(null)
   }
@@ -19918,10 +19946,12 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       s.log.push({ who: 'app', text: turn.line, english: turn.english, roman: turn.roman })
       await talkSave(track, s)
       const secs = (Date.now() - t0) / 1000
-      if (secs > 6) talkEvent(s, 'slow', 'the next line took ' + secs.toFixed(1) + ' s')
+      s.timings = s.timings || []; s.timings.push(secs)
+      if (secs > 6) talkEvent(s, 'slow', 'the next line took ' + secs.toFixed(1) + ' s to write')
       setPhase('talking'); setShowEn(false); rerender()
       if (hfRef.current) await hfSayNotes()
-      talkSpeak(turn.line, ctx.male, talkRateNow(), stopRef).then(r => { if (r === 'browser') talkEvent(s, 'voice', 'the server voice gave no audio: the phone voice spoke instead'); hfListen() })
+      const tv = Date.now()
+      talkSpeak(turn.line, ctx.male, talkRateNow(), stopRef, () => { const vs = (Date.now() - tv) / 1000; s.voiceTimings = s.voiceTimings || []; s.voiceTimings.push(vs); if (vs > 3) talkEvent(s, 'slow', 'the voice took ' + vs.toFixed(1) + ' s to start') }).then(r => { if (r === 'browser') talkEvent(s, 'voice', 'the server voice gave no audio: the phone voice spoke instead'); hfListen() })
       return
     }
     setError('The AI could not write an approved line for the next words. Press Send again to retry, or Stop for the report.'); setPhase('talking'); hfAfterError(answerText)
@@ -19936,6 +19966,13 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   async function send(override) {
     const a = String(override != null ? override : answer).trim(); if (!a || !stRef.current || phaseRef.current !== 'talking') return
     hfClear(); hf.current.sending = true; try { recRef.current && recRef.current.abort() } catch (e) {}
+    const thReq = talkIsEnglish(a) ? null : talkThaiRequest(a)
+    if (thReq) {   // a Thai request ("I don't understand", "say it again"): help in English or the line again, slower; never judged
+      setAnswer(''); answerRef.current = ''; setError('')
+      stRef.current.log.push({ who: 'you', text: a }); rerender()
+      if (thReq === 'repeat') return hfRepeat()
+      return askHelp(true, 'I said in Thai: "' + a + '" (I did not understand your last line). Explain it simply.')
+    }
     if (talkIsEnglish(a)) {   // English: a question or request for the teacher, answered in English; the Thai line then comes again
       setAnswer(''); answerRef.current = ''; setError('')
       const cmd = talkHandsFreeCommand(a)
@@ -19959,7 +19996,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       if (stopRef.current || !hfRef.current) break
       const m = /^Better: (.*?)(?: — (.*))?$/.exec(n)
       if (m) { await talkSayEnglish('Better:', stopRef); await talkSpeak(m[1], ctxRef.current.male, talkRepeatRate(), stopRef); if (m[2]) await talkSayEnglish(m[2], stopRef) }   // the Thai in the Thai voice
-      else await talkSayEnglish(n, stopRef)
+      // v811 (owner, 17 Dec: "reading that entire intro is what takes too long, just remove that"): the partner intro and scene notes stay on screen, never read aloud
     }
   }
   function toggleHandsFree() {

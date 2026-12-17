@@ -98,4 +98,7 @@ console.log('\n' + (fail ? fail + ' FAILED' : 'all passed') + ' (' + (pass + fai
 const cl = c.talkLexicon([{ thai: 'ชอบ' }, { thai: 'ซ้อม' }, { thai: 'ไหม' }])
 const pk = c.talkPickCandidate({ thai: 'ผมชอบแมว', more: [{ thai: 'ชอบไหมครับ' }, { thai: 'ซ้อมไหมครับ' }, { thai: 'ครับ' }] }, cl, ['ซ้อม'])
 T('J4', 'four candidate lines per request: the first that passes the word check, one with the lesson word preferred', pk.line && pk.line.thai === 'ซ้อมไหมครับ' && !c.talkPickCandidate({ thai: 'ผมชอบแมว' }, cl, []).line)
+const s5 = { progress: { 'ข่าว': { listened: true, spoken: false, tries: 0 }, 'ลง': { listened: false, spoken: false, tries: 0 } }, mistakes: [], facts: [] }
+c.talkApplyVerdict(s5, { mode: 'speak', words: ['ข่าว'], line: 'วันนี้มีข่าวอะไรไหมครับ' }, { understood: true, acceptable: true, used_correctly: [] }, 'วันนี้ผมไม่มีข่าวอะไรครับ')
+T('J5', 'a lesson word that is really in the learner\'s text counts as said even when the judge forgot to list it', s5.progress['ข่าว'].spoken && !s5.progress['ลง'].spoken && /log: \(st\.log \|\| \[\]\)\.slice\(-40\)/.test(src))
 process.exit(fail ? 1 : 0)

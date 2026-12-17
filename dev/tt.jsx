@@ -19749,6 +19749,9 @@ function talkApplyVerdict(st, turn, verdict, answer) {
   const used = (Array.isArray(v.used_correctly) ? v.used_correctly : []).map(w => String(w).trim())
   Object.keys(prog).forEach(w => { const asked = !!(turn && turn.words && turn.words.includes(w)), near = asked && v.acceptable !== false && !talkSaid(answer, w) && talkSaidLoose(answer, w)
     if (((used.some(u => talkForms(w).includes(u.replace(TALK_PUNCT_RX, '')) || u === w) && talkSaid(answer, w)) || near)) { prog[w].spoken = true; if (turn && turn.words.includes(w)) prog[w].listened = prog[w].listened || turn.mode === 'speak' } })
+  // v812b (17 Dec report: ข่าว was said but not credited because the judge did not list it): a lesson word that really is in the learner's text counts as said
+  // unless the answer was judged unacceptable (the text is the proof, not the model's list); saying it also shows they know it
+  if (turn && verdict && v.acceptable !== false) Object.keys(prog).forEach(w => { if (talkSaid(answer, w)) { prog[w].spoken = true; prog[w].listened = true } })
   if (v.corrected_thai && String(v.corrected_thai).trim() && !v.acceptable) st.mistakes.push({ said: answer, better: String(v.corrected_thai).trim(), why: String(v.reason_en || '').slice(0, 200) })
 }
 // the lesson's technical log: what the code saw (rejected lines, slow turns, failed requests, voice fallbacks, mic errors)
@@ -19810,11 +19813,11 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
     'LESSON WORDS (when the learner says one correctly in Thai, list it in used_correctly): ' + ctx.focus.map(f => f.thai).join(', ') + '\n' +
     'HOW TO ANSWER: when the learner has just spoken, FIRST judge what they said as a reply to your last turn: understood = it shows they understood your last turn (a sensible Thai OR English answer counts); ' +
     'acceptable = understandable and a sensible reply (jokes, questions back and new topics are fine); used_correctly = which lesson words THEY said correctly in Thai (speech recognition may write a wrong tone mark, e.g. ซ่อม for ซ้อม: count the word as said when the meaning fits); ' +
-    'corrected_thai + reason_en only for a REAL error in their Thai, else ""; learner_fact = anything new they told you about themselves, in a few English words, else "". ' +
+    'corrected_thai + reason_en only for a REAL slip a person would make (grammar, a wrong word); speech recognition often garbles words (digits, nonsense, a word that sounds like the right one): then leave corrected_thai empty, never guess a different word, and write reason_en to the learner as "you";  learner_fact = anything new they told you about themselves, in a few English words, else "". ' +
     'THEN write your next turn: SHORT, about 8 words, never more than ' + (TALK.maxWords - 2) + ' words in all: 1. REACT to what they said, in a few words: if they asked you something, ANSWER it as yourself (they may lead the conversation); if they told you something, respond to THAT. Never ignore it. ' +
     '2. Then add something of your own (a short story, an opinion, a joke) OR ask something. A question is welcome but NOT needed every time (at most one). Vary how your turns start; do not repeat the shape of your last turn. It is a chat between friends, not a lesson. ' +
     'Keep "english" short and leave "romanization" short too.\n' +
-    'Write 4 DIFFERENT next turns (4 to 8 words each, using only approved words; the last one the simplest, with the most basic words). If the learner asked or told you something, every turn answers or reacts to it first. ' +
+    'Write 4 DIFFERENT next turns (4 to 8 words each, using only approved words; the last one the simplest, with the most basic words). Every turn must make sense on its own: if the lesson word does not fit naturally (e.g. ลง, แทน), use it inside a natural everyday phrase or leave it out of that turn. If the learner asked or told you something, every turn answers or reacts to it first. ' +
     'Return JSON only: {"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"","free":false,"thai":"...","english":"...","romanization":"...","more":[{"thai":"...","english":"..."},{"thai":"...","english":"..."},{"thai":"...","english":"..."}]} (leave the judging fields out when the learner has not spoken yet).'
   return fixed + PROMPT_CACHE_MARK +
     'SCENE: ' + sc.intro + '\n' +
@@ -19835,7 +19838,7 @@ function talkHelpPrompt(line, english, question, history, persona) {
     (history ? 'The conversation so far:\n' + history + '\n' : '') +
     'The last Thai line was: ' + line + (english ? ' (' + english + ')' : '') + '\n' +
     (question ? 'Their question: ' + question + '\n' : 'Explain what it means, word by word, and how they could answer.\n') +
-    'Answer exactly what they asked. Write every Thai word or example in THAI SCRIPT, and put its romanization in square brackets right after it, e.g. ข้าว [khâao] (the app reads the Thai script aloud with a Thai voice, shows the romanization but does not read it, and reads English with an English voice). Plain text, no markdown, no lists.'
+    'Speak to them directly as "you" (never "the learner"). Answer exactly what they asked. Write every Thai word or example in THAI SCRIPT, and put its romanization in square brackets right after it, e.g. ข้าว [khâao] (the app reads the Thai script aloud with a Thai voice, shows the romanization but does not read it, and reads English with an English voice). Plain text, no markdown, no lists.'
 }
 // the app's voice for a line: word groups (Thai spaces) one by one with short pauses; Microsoft voice when the server is set, else the browser voice
 function talkSpeak(text, male, rate, stopRef, onStart) {
@@ -19875,7 +19878,7 @@ async function talkLoadSaved(track) { try { const all = (await stGet(TALK_PROGRE
 async function talkSave(track, st) {
   try {
     const all = (await stGet(TALK_PROGRESS_KEY)) || {}
-    all[talkTrackKey(track)] = { progress: st.progress, scenes: st.scenes, sceneIdx: st.sceneIdx, mistakes: st.mistakes.slice(-30), persona: st.persona || null, session: st.session || null,
+    all[talkTrackKey(track)] = { progress: st.progress, scenes: st.scenes, sceneIdx: st.sceneIdx, mistakes: st.mistakes.slice(-30), persona: st.persona || null, session: st.session || null, log: (st.log || []).slice(-40),
       facts: (st.facts || []).slice(-12), asked: (st.asked || []).slice(-30), updatedAt: new Date().toISOString() }
     const keys = Object.keys(all).sort((a, b) => String(all[b].updatedAt).localeCompare(String(all[a].updatedAt)))
     keys.slice(20).forEach(k => delete all[k])
@@ -19925,7 +19928,11 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   const hfRef = useRef(handsFree), phaseRef = useRef(phase), answerRef = useRef(''), hf = useRef({ timer: null, quiet: null, base: '', sending: false, lock: null, spokenNotes: 0 })
   phaseRef.current = phase; answerRef.current = answer
   useEffect(() => { talkLoadSaved(track).then(setSaved) }, [track])
-  useEffect(() => { try { bottomRef.current && bottomRef.current.scrollIntoView({ block: 'end', behavior: 'smooth' }) } catch (e) {} })
+  const listRef = useRef(null), boxRef = useRef(null)
+  const [boxTop, setBoxTop] = useState(70)
+  // v812b: only the chat list scrolls (to its newest line); the page itself never jumps to a bubble
+  useEffect(() => { try { const el = listRef.current; if (el && !el.__up) el.scrollTop = el.scrollHeight
+    const b = boxRef.current; if (b) { const t = b.getBoundingClientRect().top + (window.scrollY || 0); if (t > 0 && Math.abs(t - boxTop) > 2) setBoxTop(t) } } catch (e) {} })
   useEffect(() => () => { stopRef.current = true; hfRef.current = false; hfClear(); try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}; try { recRef.current && recRef.current.abort() } catch (e) {}; hfUnlock() }, [])
   const st = stRef.current
   const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
@@ -19942,7 +19949,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     const persona = resume && saved && saved.persona && !!saved.persona.male === !!male ? saved.persona : talkPickPersona(male)
     const ctx = newCtx(persona); ctxRef.current = ctx
     if (resume && saved) {
-      stRef.current = { scenes: saved.scenes, sceneIdx: saved.sceneIdx || 0, progress: saved.progress, mistakes: saved.mistakes || [], log: [], sceneChanged: true, last: null,
+      stRef.current = { scenes: saved.scenes, sceneIdx: saved.sceneIdx || 0, progress: saved.progress, mistakes: saved.mistakes || [], log: (saved.log || []).slice(), sceneChanged: true, last: null,
         persona, facts: saved.facts || [], asked: saved.asked || [] }
       stRef.current.session = saved.session || Object.keys(saved.progress || {})
     } else {
@@ -20185,20 +20192,8 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
 
   const turn = st && st.turn
   return (
-    <div className="fade-in" style={{ padding: 12, maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 10, minHeight: '80vh' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-        <div style={{ fontSize: 12, color: 'var(--muted)' }}>{st && st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)] ? st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)].title + ' · ' : ''}<b style={{ color: 'var(--gold)' }}>{covered}/{words.focus.length}</b> covered</div>
-        <div style={{ display: 'flex', gap: 6 }}>
-          {SR && <button style={{ ...btn, padding: '6px 10px', borderColor: handsFree ? '#10b981' : 'var(--border)', color: handsFree ? '#10b981' : 'var(--text)' }} onClick={toggleHandsFree} title="Hands-free: listens and answers when you pause">🚗 {handsFree ? 'On' : 'Off'}</button>}
-          <button style={{ ...btn, padding: '6px 10px', color: '#ef4444' }} onClick={() => finish(false)}>⏹ Stop</button>
-        </div>
-      </div>
-      {rateBar}
-      {handsFree && <div style={{ fontSize: 13, textAlign: 'center', color: listening ? '#10b981' : 'var(--muted)' }}>{phase === 'thinking' ? '…' : listening ? '🎙 Listening: pause when you are done' : '🔈 Speaking'}</div>}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-        {shown.map(f => { const p = P[f.thai] || {}; return <span key={f.thai} title={f.english} style={{ fontSize: 12, padding: '2px 7px', borderRadius: 10, border: '1px solid ' + (talkCovered(p) ? '#10b981' : p.listened || p.spoken ? 'var(--gold-dim)' : 'var(--border)'), color: talkCovered(p) ? '#10b981' : 'var(--text-2)' }}>{f.thai} {p.listened ? '👂' : ''}{p.spoken ? '🗣' : ''}</span> })}
-      </div>
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto' }}>
+    <div ref={boxRef} className="fade-in" style={{ padding: '8px 12px', maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 8, height: 'calc(100dvh - ' + Math.round(boxTop) + 'px)', boxSizing: 'border-box', overflow: 'hidden' }}>
+      <div ref={listRef} onScroll={e => { const el = e.currentTarget; el.__up = el.scrollHeight - el.scrollTop - el.clientHeight > 80 }} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto' }}>
         {(st ? st.log : []).map((e, i) => e.who === 'note'
           ? <div key={i} style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center', fontStyle: 'italic' }}>{e.text}</div>
           : e.who === 'teacher' ? <div key={i} style={{ background: '#13203a', border: '1px solid #2d3a6b', borderRadius: 10, padding: 10, fontSize: 13, whiteSpace: 'pre-wrap' }}>👩‍🏫 {e.text}</div>
@@ -20212,6 +20207,19 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       {help && <div style={{ background: '#13203a', border: '1px solid #2d3a6b', borderRadius: 10, padding: 10, fontSize: 13, whiteSpace: 'pre-wrap' }}>{help}</div>}
       {error && <div style={{ color: '#ef4444', fontSize: 13 }}>{error}</div>}
       {phase === 'limit' && <button style={btn} onClick={() => { ctxRef.current.limitUsd += TALK.limitUsd; setError(''); setPhase('talking'); nextTurn(st.log.length && st.log[st.log.length - 1].who === 'you' ? st.log[st.log.length - 1].text : null) }}>Raise the limit by US${TALK.limitUsd.toFixed(2)} and carry on</button>}
+      {/* v812b (owner, 17 Dec): the chat fills the screen and sticks to the bottom; every control sits below it */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <div style={{ fontSize: 12, color: 'var(--muted)' }}>{st && st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)] ? st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)].title + ' · ' : ''}<b style={{ color: 'var(--gold)' }}>{covered}/{shown.length}</b> covered</div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {SR && <button style={{ ...btn, padding: '6px 10px', borderColor: handsFree ? '#10b981' : 'var(--border)', color: handsFree ? '#10b981' : 'var(--text)' }} onClick={toggleHandsFree} title="Hands-free: listens and answers when you pause">🚗 {handsFree ? 'On' : 'Off'}</button>}
+          <button style={{ ...btn, padding: '6px 10px', color: '#ef4444' }} onClick={() => finish(false)}>⏹ Stop</button>
+        </div>
+      </div>
+      {rateBar}
+      {handsFree && <div style={{ fontSize: 13, textAlign: 'center', color: listening ? '#10b981' : 'var(--muted)' }}>{phase === 'thinking' ? '…' : listening ? '🎙 Listening: pause when you are done' : '🔈 Speaking'}</div>}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+        {shown.map(f => { const p = P[f.thai] || {}; return <span key={f.thai} title={f.english} style={{ fontSize: 12, padding: '2px 7px', borderRadius: 10, border: '1px solid ' + (talkCovered(p) ? '#10b981' : p.listened || p.spoken ? 'var(--gold-dim)' : 'var(--border)'), color: talkCovered(p) ? '#10b981' : 'var(--text-2)' }}>{f.thai} {p.listened ? '👂' : ''}{p.spoken ? '🗣' : ''}</span> })}
+      </div>
       <div style={{ display: 'flex', gap: 6 }}>
         <button style={btn} disabled={!turn} onClick={() => { stopRef.current = false; talkSpeak(turn.line, ctxRef.current.male, talkRepeatRate(), stopRef) }} title="Repeat, slower">🔁</button>
         <button style={btn} disabled={!turn} onClick={() => setShowEn(v => !v)} title="Show romanization and English">Aa</button>

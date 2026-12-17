@@ -92,7 +92,7 @@ const sw = { progress: { 'ซ้อม': { listened: true, spoken: false, tries:
 c.talkApplyVerdict(sw, { mode: 'speak', words: ['ซ้อม'], line: 'วันนี้ซ้อมไหมครับ' }, { understood: true, acceptable: true, used_correctly: [] }, 'ซ่อมครับ')
 T('J1', 'a tone-mark slip from the microphone (ซ่อม for ซ้อม) still counts as said when that word was asked for', sw.progress['ซ้อม'].spoken)
 const ev = c.talkLexicon([{ thai: 'ชอบ' }])
-T('J2', 'everyday words (นาน แมว ทีวี คืน ค่อยๆ อีกที) pass the word check without being learnt', c.talkCheckFree({ thai: 'ผมชอบแมวครับ ดูทีวีนานๆ' }, ev).ok && c.talkCheckFree({ thai: 'คืนนี้ค่อยๆ ไปอีกที' }, ev).ok)
+T('J2', 'the partner still uses only learnt words (the learner may say anything)', !c.talkCheckFree({ thai: 'ผมชอบแมวครับ' }, ev).ok)
 T('J3', 'six words per chat; the rest carry over', /sessionWords: 6/.test(src) && /\.slice\(0, TALK\.sessionWords\)/.test(src) && /LESSON WORD FOR THIS TURN/.test(src) && /nudgeAfter: 1/.test(src))
 console.log('\n' + (fail ? fail + ' FAILED' : 'all passed') + ' (' + (pass + fail) + ' checks)')
 process.exit(fail ? 1 : 0)

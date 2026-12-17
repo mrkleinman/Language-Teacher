@@ -96,6 +96,8 @@ const T = (id, name, pass, detail) => { n++; if (!pass) fails++; out.push((pass 
   v.fetch = async (u) => { calls.push({ u }); if (/\/api\/tts$/.test(u)) return { ok: false, status: 502 }; return { ok: true, json: async () => ({ audioContent: 'GOOGLE' }) } }
   calls.length = 0
   const f = await v.ttsSynthesize('KEY', 'สวัสดี', 'th', true, 1)
+  await v.ttsSynthesize('KEY', 'สวัสดี', 'th', true, 1)   // v812: the pause starts after the second failure in a row
+  calls.length = 2
   T('I5', 'server voice fails → the cloud voice (with a key), and the server is not asked again for a minute', f.audioContent === 'GOOGLE' && calls.length === 2)
   calls.length = 0; const f2 = await v.ttsSynthesize('KEY', 'ครับ', 'th', true, 1)
   T('I6', 'during the pause the cloud voice answers at once', f2.audioContent === 'GOOGLE' && calls.length === 1 && !/api\/tts/.test(calls[0].u))

@@ -3373,8 +3373,9 @@ function msTtsServer() {
 function msTtsReady() { return !!msTtsServer() }
 // a speakingRate (1 = normal, 0.8 = slower) as the voice service writes it ("-20%")
 function msTtsRate(rate) { const r = Number(rate); const pct = Math.round(((Number.isFinite(r) && r > 0 ? r : 1) - 1) * 100); return (pct >= 0 ? '+' : '-') + Math.min(Math.abs(pct), pct >= 0 ? 99 : 90) + '%' }
-const MS_TTS = { failedAt: 0 }
-// → { audioContent: base64 mp3 } or null. A failure pauses the voice for 60 s (every line then falls back at once, no waiting on a dead server).
+const MS_TTS = { failedAt: 0, fails: 0 }
+// → { audioContent: base64 mp3 } or null. Two failures in a row pause the voice for 60 s (v812: one slow clip no longer silences it) (every line then falls back at once, no waiting on a dead server).
+function msTtsFail() { MS_TTS.fails = (MS_TTS.fails || 0) + 1; if (MS_TTS.fails >= 2) MS_TTS.failedAt = Date.now() }
 async function msTtsSynthesize(text, langKey, isMale, rate, voiceName) {
   const base = msTtsServer(), t = String(text || '').trim()
   if (!base || !t || t.length > 600 || Date.now() - MS_TTS.failedAt < 60000) return null
@@ -3384,12 +3385,13 @@ async function msTtsSynthesize(text, langKey, isMale, rate, voiceName) {
     if (!code) return null
     const r = await fetch(base + '/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-lt-access': code },
       body: JSON.stringify({ text: t, voice: voiceName || (isMale ? v.male : v.female), rate: msTtsRate(rate) }) })
-    if (!r.ok) { MS_TTS.failedAt = Date.now(); return null }
+    if (!r.ok) { msTtsFail(); return null }
     const buf = new Uint8Array(await r.arrayBuffer())
-    if (!buf.length) { MS_TTS.failedAt = Date.now(); return null }
+    if (!buf.length) { msTtsFail(); return null }
     let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000))
+    MS_TTS.fails = 0
     return { audioContent: btoa(bin), voice: 'microsoft' }
-  } catch (e) { MS_TTS.failedAt = Date.now(); return null }
+  } catch (e) { msTtsFail(); return null }
 }
 // one cloud request for a line of speech: the voice of the language, and when Google answers without audio (a voice that is not enabled yet, Cantonese Chirp 3 HD is a Preview) the same
 // text once more with the language's fallback voice if it has one. Returns Google's answer ({ audioContent } on success).
@@ -19574,12 +19576,12 @@ const TALK_GRAMMAR_TH = ['ครับ', 'ค่ะ', 'คะ', 'นะ', 'จ�
 // v809: the conversation partner — a person with a name (allowed in every line), a voice to match, a personality and a small backstory
 const TALK_PERSONAS = {
   male: [
-    { name: 'สมชาย', roman: 'Somchai', about: 'Somchai, 34, a cheerful taxi driver in Bangkok. Loves noodles, Thai boxing on TV and his cat. Hates traffic jams. Jokes a lot and teases gently.' },
+    { name: 'สมชาย', roman: 'Somchai', about: 'Somchai, 34, a cheerful taxi driver in Bangkok. Loves noodles and Thai boxing. Hates traffic jams. Jokes a lot and teases gently.' },
     { name: 'เอก', roman: 'Ek', about: 'Ek, 28, a relaxed gym trainer from Chiang Mai. Into fitness, coffee and weekend trips to the mountains. Easy-going, says "no problem" about everything.' },
     { name: 'ต้น', roman: 'Ton', about: 'Ton, 41, owns a small street-food shop near the market. Proud of his cooking, a bit of a gossip, always asks if you have eaten.' }],
   female: [
     { name: 'นิด', roman: 'Nid', about: 'Nid, 30, a friendly office worker in Bangkok. Loves shopping, Korean dramas and spicy food. Chatty, curious about the learner, laughs easily.' },
-    { name: 'ฝน', roman: 'Fon', about: 'Fon, 26, a nurse from Khon Kaen. Caring, a little bossy about health and sleep, loves her dog and visiting her family.' },
+    { name: 'ฝน', roman: 'Fon', about: 'Fon, 26, a nurse from Khon Kaen. Caring, a little bossy about health and sleep, loves visiting her family.' },
     { name: 'แพร', roman: 'Prae', about: 'Prae, 37, runs a small café. Calm and warm, loves music and plants, remembers everything people tell her.' }] }
 function talkPickPersona(male, seed) {
   const list = TALK_PERSONAS[male ? 'male' : 'female'], n = Math.abs(Number(seed) || Date.now())
@@ -19638,14 +19640,29 @@ function talkCheckLine(line, lex, turn) {
 }
 // v811 free chat (owner, 17 Dec: "too robotic"): a line is only refused for words the learner has not learnt (or a runaway length);
 // the lesson word, the question and the exact length are the model's job, not reasons to throw a line away
+// leftover letters (ก, ย) mean nothing to the model: name the whole word they sit in
+function talkWholeWords(thai, unknown) {
+  try { const seg = new Intl.Segmenter('th', { granularity: 'word' }), ws = Array.from(seg.segment(thai.replace(TALK_PUNCT_RX, ''))).map(x => x.segment)
+    const hit = ws.filter(w => unknown.some(u => w.includes(u))); if (hit.length) return Array.from(new Set(hit)) } catch (e) {}
+  return unknown
+}
 function talkCheckFree(line, lex) {
   const thai = String((line && line.thai) || '').trim(), problems = []
   if (!thai) return { ok: false, problems: ['empty line'] }
   if (/[A-Za-z]/.test(thai)) problems.push('Latin letters in the Thai line')
   const cover = talkCoverLine(thai, lex)
-  if (cover.unknown.length) problems.push('these words are not on the learner\'s list, use others: ' + cover.unknown.slice(0, 6).join(', '))
+  if (cover.unknown.length) problems.push('these words are not on the learner\'s list, use others: ' + talkWholeWords(thai, cover.unknown).slice(0, 6).join(', '))
   if (cover.words.length > TALK.hardMaxWords) problems.push('far too long (' + cover.words.length + ' words): keep it to about 8')
   return { ok: !problems.length, problems, words: cover.words }
+}
+// every candidate (the model's main line + up to 3 more) through the word check: the first that passes, preferring one that holds the lesson word
+function talkPickCandidate(out, lex, words) {
+  const cands = out && out.thai ? [out].concat(Array.isArray(out.more) ? out.more.filter(m => m && m.thai) : []) : []
+  const ok = [], problems = []
+  cands.forEach(c => { const chk = talkCheckFree(c, lex); if (chk.ok) ok.push(c); else problems.push(chk.problems[0]) })
+  const withWord = ok.find(c => (words || []).some(w => talkSaid(c.thai, w)))
+  const line = withWord || ok[0] || null
+  return { line: line ? { thai: line.thai, english: line.english, romanization: line.romanization || '' } : null, problems: problems.length ? problems : ['no line'] }
 }
 // when even the rewrite uses an unlearnt word: a short reaction in Ton's own voice (his gender), not a lesson sentence, never twice in a row
 const TALK_FALLBACKS = {
@@ -19797,7 +19814,8 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
     'THEN write your next turn: SHORT, about 8 words, never more than ' + (TALK.maxWords - 2) + ' words in all: 1. REACT to what they said, in a few words: if they asked you something, ANSWER it as yourself (they may lead the conversation); if they told you something, respond to THAT. Never ignore it. ' +
     '2. Then add something of your own (a short story, an opinion, a joke) OR ask something. A question is welcome but NOT needed every time (at most one). Vary how your turns start; do not repeat the shape of your last turn. It is a chat between friends, not a lesson. ' +
     'Keep "english" short and leave "romanization" short too.\n' +
-    'Return JSON only: {"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"","free":false,"thai":"...","english":"...","romanization":"..."} (leave the judging fields out when the learner has not spoken yet).'
+    'Write 4 DIFFERENT next turns (4 to 8 words each, using only approved words; the last one the simplest, with the most basic words). If the learner asked or told you something, every turn answers or reacts to it first. ' +
+    'Return JSON only: {"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"","free":false,"thai":"...","english":"...","romanization":"...","more":[{"thai":"...","english":"..."},{"thai":"...","english":"..."},{"thai":"...","english":"..."}]} (leave the judging fields out when the learner has not spoken yet).'
   return fixed + PROMPT_CACHE_MARK +
     'SCENE: ' + sc.intro + '\n' +
     (facts.length ? 'WHAT THE LEARNER HAS TOLD YOU (remember and use it): ' + facts.join(' | ') + '\n' : '') +
@@ -19956,7 +19974,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       let retry = '', got = null
       for (let a = 0; a <= TALK.rewrites; a++) {
         let out
-        try { out = talkParseJson(await talkAsk(ctx, 'T_talk_turn', talkTurnPrompt(ctx, s, turn, verdictDone ? null : last, retry), 500, 0.7)) }
+        try { out = talkParseJson(await talkAsk(ctx, 'T_talk_turn', talkTurnPrompt(ctx, s, turn, verdictDone ? null : last, retry), 700, 0.7)) }
         catch (e) { if (e.talkLimit) { setError('This lesson reached its cost limit (US$' + ctx.limitUsd.toFixed(2) + '). Raise it to carry on, or stop for the report.'); setPhase('limit'); return }
           talkEvent(s, 'failed', String(e && e.message || e).slice(0, 200))
           setError('The AI request failed: ' + String(e && e.message || e).slice(0, 140)); setPhase('talking'); hfAfterError(answerText); return }
@@ -19964,9 +19982,9 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
           if (out.corrected_thai && !out.acceptable) s.log.push({ who: 'note', text: 'Better: ' + out.corrected_thai + (out.reason_en ? ' — ' + out.reason_en : '') })
           const again = talkNextTurn(s); if (!again) { await talkSave(track, s); await finish(true); return }
           /* v811: the line is checked against the words it was asked to use (switching the goal here rejected 5 of 6 first tries) */ }
-        const chk = talkCheckFree(out, ctx.lex)
-        if (chk.ok) { got = out; break }
-        retry = chk.problems.join('; ')
+        const pick = talkPickCandidate(out, ctx.lex, turn.words)   // v812: up to 4 candidate lines per request; the first that passes (one with the lesson word preferred)
+        if (pick.line) { got = pick.line; break }
+        retry = pick.problems.join('; ')
         talkEvent(s, 'rejected', (out && out.thai ? out.thai + ' — ' : '') + retry)
       }
       if (!got) { got = talkFallbackLine(track, ctx.lex, s.log, ctx.male); talkEvent(s, 'rejected', 'no approved line after ' + (TALK.rewrites + 1) + ' tries: a ready-made line was used (' + got.thai + ')') }

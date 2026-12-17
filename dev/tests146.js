@@ -81,7 +81,7 @@ const fbm = c.talkFallbackLine({ pairs: [{ thai: 'พี่ซ้อมกับ
 T('H2', 'after a failed rewrite: a short reaction in Ton\'s own gender, never a lesson sentence, not the same twice in a row',
   fbm.fallback && /ครับ/.test(fbm.thai) && !/ค่ะ|คะ|หนู/.test(fbm.thai) && /คะ/.test(fbf.thai) && !/ครับ/.test(fbf.thai) &&
   c.talkFallbackLine({}, c.talkLexicon([]), [{ who: 'app', text: fbm.thai }], true).thai !== fbm.thai)
-T('H3', 'the lesson word is optional, with a nudge after a few turns without one', /turn\.nudge = \(s\.sinceWord \|\| 0\) >= TALK\.nudgeAfter/.test(src) && /Do this NOW, in this turn/.test(src) && /const chk = talkCheckFree\(out, ctx\.lex\)/.test(src))
+T('H3', 'the lesson word is optional, with a nudge after a few turns without one', /turn\.nudge = \(s\.sinceWord \|\| 0\) >= TALK\.nudgeAfter/.test(src) && /Do this NOW, in this turn/.test(src) && /talkPickCandidate\(out, ctx\.lex, turn\.words\)/.test(src))
 
 // v812 (17 Dec report): Send button, English "report", a missing clip is never skipped
 T('I1', 'the Send button no longer passes the tap event as the answer', /onClick=\{\(\) => send\(\)\}>Send<\/button>/.test(src) && !/onClick=\{send\}/.test(src))
@@ -95,4 +95,7 @@ const ev = c.talkLexicon([{ thai: 'ชอบ' }])
 T('J2', 'the partner still uses only learnt words (the learner may say anything)', !c.talkCheckFree({ thai: 'ผมชอบแมวครับ' }, ev).ok)
 T('J3', 'six words per chat; the rest carry over', /sessionWords: 6/.test(src) && /\.slice\(0, TALK\.sessionWords\)/.test(src) && /LESSON WORD FOR THIS TURN/.test(src) && /nudgeAfter: 1/.test(src))
 console.log('\n' + (fail ? fail + ' FAILED' : 'all passed') + ' (' + (pass + fail) + ' checks)')
+const cl = c.talkLexicon([{ thai: 'ชอบ' }, { thai: 'ซ้อม' }, { thai: 'ไหม' }])
+const pk = c.talkPickCandidate({ thai: 'ผมชอบแมว', more: [{ thai: 'ชอบไหมครับ' }, { thai: 'ซ้อมไหมครับ' }, { thai: 'ครับ' }] }, cl, ['ซ้อม'])
+T('J4', 'four candidate lines per request: the first that passes the word check, one with the lesson word preferred', pk.line && pk.line.thai === 'ซ้อมไหมครับ' && !c.talkPickCandidate({ thai: 'ผมชอบแมว' }, cl, []).line)
 process.exit(fail ? 1 : 0)

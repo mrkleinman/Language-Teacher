@@ -77,8 +77,15 @@ const flex = c.talkLexicon([{ thai: 'ผม' }, { thai: 'ชอบ' }, { thai: '
 T('H1', 'free chat: a line without a question, without the lesson word or a little long still passes; only unlearnt words fail',
   c.talkCheckFree({ thai: 'ฮ่าๆ ผมชอบกินข้าวมากครับ' }, flex).ok && c.talkCheckFree({ thai: 'ผมชอบกินข้าว ผมชอบกินข้าว ผมชอบกินข้าว ผมชอบกินข้าว' }, flex).ok &&
   /not on the learner's list, use others: ต้มยำ/.test(c.talkCheckFree({ thai: 'ผมชอบต้มยำ' }, flex).problems.join()))
-const fb = c.talkFallbackLine({ pairs: [{ thai: 'ผมชอบต้มยำ', english: 'x' }, { thai: 'ผมชอบกินข้าวครับ', english: 'I like eating rice.' }] }, flex, [])
-T('H2', 'after a failed rewrite: a lesson sentence that passes the check, else a plain reaction', fb.thai === 'ผมชอบกินข้าวครับ' && fb.fallback && c.talkFallbackLine({ pairs: [] }, flex, []).thai === 'อ๋อ เหรอ ครับ')
+const fbm = c.talkFallbackLine({ pairs: [{ thai: 'พี่ซ้อมกับใครคะ' }] }, c.talkLexicon([]), [], true), fbf = c.talkFallbackLine({}, c.talkLexicon([]), [], false)
+T('H2', 'after a failed rewrite: a short reaction in Ton\'s own gender, never a lesson sentence, not the same twice in a row',
+  fbm.fallback && /ครับ/.test(fbm.thai) && !/ค่ะ|คะ|หนู/.test(fbm.thai) && /คะ/.test(fbf.thai) && !/ครับ/.test(fbf.thai) &&
+  c.talkFallbackLine({}, c.talkLexicon([]), [{ who: 'app', text: fbm.thai }], true).thai !== fbm.thai)
 T('H3', 'the lesson word is optional, with a nudge after a few turns without one', /turn\.nudge = \(s\.sinceWord \|\| 0\) >= TALK\.nudgeAfter/.test(src) && /bring this one in now, naturally/.test(src) && /const chk = talkCheckFree\(out, ctx\.lex\)/.test(src))
+
+// v812 (17 Dec report): Send button, English "report", a missing clip is never skipped
+T('I1', 'the Send button no longer passes the tap event as the answer', /onClick=\{\(\) => send\(\)\}>Send<\/button>/.test(src) && !/onClick=\{send\}/.test(src))
+T('I2', '"can I have the report" / "the report" stop the lesson', cmd('can i have the report') === 'stop' && cmd('the report please') === 'stop' && cmd('what is the report') === null)
+T('I3', 'a missing voice clip is retried and then spoken by the phone, never skipped', /one retry/.test(src) && /never skip part of a sentence silently/.test(src))
 console.log('\n' + (fail ? fail + ' FAILED' : 'all passed') + ' (' + (pass + fail) + ' checks)')
 process.exit(fail ? 1 : 0)

@@ -19511,7 +19511,7 @@ function talkThaiRequest(text) {
 function talkHandsFreeCommand(text) {
   const en = String(text || '').toLowerCase().replace(/[.?!,]/g, ' ').replace(/\s+/g, ' ').trim()
   if (/^(please )?(say (it|that) )?(again|one more time)( please)?$|^repeat( (it|that))?( please)?$|^(say (it|that) )?(more )?slow(er|ly)?( please)?$|^(can you )?(say|repeat) (it|that)( again)?( (more )?slowly)?( please)?$/.test(en)) return 'repeat'
-  if (/^(stop|finish|end( the)?( lesson)?|that'?s enough|i'?m done)( please)?$/.test(en)) return 'stop'
+  if (/^(stop|finish|end( the)?( lesson)?|that'?s enough|i'?m done)( please)?$/.test(en) || /^((can|could) i (have|get)|give me|show me|i want|let me see) (the |my )?(report|results?|summary)( please)?$|^(the |my )?report( please)?$/.test(en)) return 'stop'
   const t = String(text || '').replace(/[\s.?!,，。？！]/g, '')
   if (!t || t.length > 20) return null
   if (/^(พูด)?(อีกที|อีกครั้ง|ซ้ำ|ใหม่)(ครับ|ค่ะ|คะ|นะ)?$|^(พูด)?ช้า(ๆ|ลง)?(หน่อย)?(ครับ|ค่ะ|คะ)?$/.test(t)) return 'repeat'
@@ -19647,12 +19647,15 @@ function talkCheckFree(line, lex) {
   if (cover.words.length > TALK.hardMaxWords) problems.push('far too long (' + cover.words.length + ' words): keep it to about 8')
   return { ok: !problems.length, problems, words: cover.words }
 }
-// when even the rewrite uses an unlearnt word: one of the lesson's own sentences that passes the check (not used yet), else a plain reaction
-function talkFallbackLine(track, lex, log) {
-  const used = new Set((log || []).filter(e => e.who === 'app').map(e => e.text))
-  const p = ((track && track.pairs) || []).find(x => x && x.thai && !used.has(String(x.thai).trim()) && talkCheckFree({ thai: x.thai }, lex).ok)
-  return p ? { thai: String(p.thai).trim(), english: String(p.english || ''), romanization: String(p.romanization || p.roman || ''), fallback: true }
-    : { thai: 'อ๋อ เหรอ ครับ', english: 'Oh, really?', romanization: 'ǒo rə̌ə khráp', fallback: true }
+// when even the rewrite uses an unlearnt word: a short reaction in Ton's own voice (his gender), not a lesson sentence, never twice in a row
+const TALK_FALLBACKS = {
+  male: [['อ๋อ เหรอครับ', 'Oh, really?'], ['จริงเหรอครับ ฮ่าๆ', 'Really? Haha.'], ['เหรอครับ เล่าต่อเลย', 'Oh? Tell me more.']],
+  female: [['อ๋อ เหรอคะ', 'Oh, really?'], ['จริงเหรอคะ ฮ่าๆ', 'Really? Haha.'], ['เหรอคะ เล่าต่อเลย', 'Oh? Tell me more.']] }
+function talkFallbackLine(track, lex, log, male) {
+  const used = new Set((log || []).filter(e => e.who === 'app').slice(-3).map(e => e.text))
+  const list = TALK_FALLBACKS[male === false ? 'female' : 'male'].filter(x => talkCheckFree({ thai: x[0] }, lex).ok)
+  const pick = list.find(x => !used.has(x[0])) || list[0] || TALK_FALLBACKS.male[0]
+  return { thai: pick[0], english: pick[1], romanization: '', fallback: true }
 }
 function talkSaid(text, word) { const flat = String(text || '').replace(TALK_PUNCT_RX, ''); return talkForms(word).some(f => flat.includes(f)) }
 // lesson words from a track + the learner's words: focus (the track's targets the learner has met, overdue first), held back
@@ -19827,9 +19830,11 @@ function talkSpeak(text, male, rate, stopRef, onStart) {
       if (first && first.audioContent) {
         for (let i = 0; i < jobs.length; i++) {
           if (stopRef && stopRef.current) break
-          const clip = i ? await jobs[i] : first
-          if (!clip || !clip.audioContent) continue
-          start(); await talkPlayClip(clip, stopRef)
+          let clip = i ? await jobs[i] : first
+          if (!clip || !clip.audioContent) clip = await msTtsSynthesize(phrases[i], 'th', male, rate)   // one retry
+          start()
+          if (clip && clip.audioContent) await talkPlayClip(clip, stopRef)
+          else await talkBrowserSay(phrases[i], 'th-TH', rate)   // never skip part of a sentence silently
           if (i < jobs.length - 1) await appSleep(TALK.phraseGapMs)
         }
         return resolve(true)
@@ -19956,7 +19961,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         retry = chk.problems.join('; ')
         talkEvent(s, 'rejected', (out && out.thai ? out.thai + ' — ' : '') + retry)
       }
-      if (!got) { got = talkFallbackLine(track, ctx.lex, s.log); talkEvent(s, 'rejected', 'no approved line after ' + (TALK.rewrites + 1) + ' tries: a ready-made line was used (' + got.thai + ')') }
+      if (!got) { got = talkFallbackLine(track, ctx.lex, s.log, ctx.male); talkEvent(s, 'rejected', 'no approved line after ' + (TALK.rewrites + 1) + ' tries: a ready-made line was used (' + got.thai + ')') }
       s.sceneChanged = false
       turn.line = String(got.thai).trim(); turn.english = String(got.english || ''); turn.roman = String(got.romanization || '')
       turn.free = !turn.words.some(w => talkSaid(turn.line, w)); s.lastFree = turn.free
@@ -20190,7 +20195,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         {SR && <button style={{ ...btn, background: listening ? '#3a1a1a' : 'var(--surface)', borderColor: listening ? '#ef4444' : 'var(--border)', minWidth: 52 }} disabled={phase !== 'talking'} onClick={mic}>{listening ? '⏺' : '🎤'}</button>}
         <input value={answer} onChange={e => setAnswer(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') send() }} placeholder={SR ? 'Speak or type your answer' : 'Type your answer'}
           className="thai" style={{ flex: 1, minWidth: 0, padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 16 }} />
-        <button style={{ ...btn, borderColor: 'var(--gold)', color: 'var(--gold)' }} disabled={phase !== 'talking' || !answer.trim()} onClick={send}>Send</button>
+        <button style={{ ...btn, borderColor: 'var(--gold)', color: 'var(--gold)' }} disabled={phase !== 'talking' || !answer.trim()} onClick={() => send()}>Send</button>
       </div>
     </div>)
 }

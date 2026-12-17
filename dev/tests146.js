@@ -44,7 +44,7 @@ T('E4', 'listening proof: understanding a line counts every lesson word in it as
   st.progress['ข้าว'].listened && st.progress['ชอบ'].listened && !st.progress['ข้าว'].spoken && !st.progress['ชอบ'].spoken)
 T('E5', 'the partner remembers what the learner told it', st.facts[0] === 'goes to the gym every day' && /WHAT THE LEARNER HAS TOLD YOU/.test(src))
 T('E6', 'the turn prompt: the persona, react → tell or ask, the learner may lead, and a tell turn asks something only answerable if understood',
-  /Stay this person all lesson/.test(src) && /they may lead the conversation/.test(src) && /in a way their reply will show whether they understood/.test(src) && /Vary how your turns start/.test(src))
+  /Stay this person all lesson/.test(src) && /they may lead the conversation/.test(src) && /natural answer shows they understood/.test(src) && /Vary how your turns start/.test(src))
 T('E7', 'English questions go in the report as things to learn', /'YOU ASKED \(things to learn\):'/.test(src) && /s\.asked\.push\(\{ q, a:/.test(src))
 T('E8', 'talk practice always uses the owner\'s server model, never Gemini', /AI_RUN_GEN_MODEL\.set\(ctx\.runId, aiServerModelId\(\)\)/.test(src) && c.aiServerModelId() !== c.GEMINI_DEFAULT_MODEL && !!c.aiServerModelId())
 T('E9', 'the help answer comes from the partner as a friend, not a help page', /Answer like that friend: warm, natural/.test(src))
@@ -68,7 +68,7 @@ T('F7', 'the fixed part of the turn prompt is cached (faster, cheaper): it ends 
 T('G1', 'a Thai request anywhere in a short utterance: help or repeat, never judged as an answer',
   c.talkThaiRequest('พูดอีกครั้งผมไม่เข้าใจคุณพูดอะไรครับ') === 'help' && c.talkThaiRequest('พูดอีกครั้งได้ไหมครับ') === 'repeat' && c.talkThaiRequest('ช้าๆหน่อยครับ') === 'repeat' && c.talkThaiRequest('ผมซ้อมมวยทุกวันครับ') === null && /const thReq = talkIsEnglish\(a\) \? null : talkThaiRequest\(a\)/.test(src))
 const lp = c.talkLocalPlan({ topicTitle: 'At the gym' }, [1,2,3,4,5,6,7].map(i => ({ thai: 'w' + i })))
-T('G2', 'no planning request: scenes come from the track topic at once, every word in one scene', lp.scenes.length === 2 && lp.scenes[0].words.length === 5 && /At the gym/.test(lp.scenes[0].intro) && !/await talkAsk\(ctx, 'T_talk_plan'/.test(src))
+T('G2', 'no planning request: scenes come from the track topic at once, every word in one scene', lp.scenes.length === 2 && lp.scenes[0].words.length === 6 && /At the gym/.test(lp.scenes[0].intro) && !/await talkAsk\(ctx, 'T_talk_plan'/.test(src))
 T('G3', 'the partner intro and scene notes are not read aloud (only corrections are)', /scene notes stay on screen, never read aloud/.test(src))
 T('G4', 'the report shows how long replies and the voice took', /'SPEED: '/.test(src) && /the voice took ' \+ vs\.toFixed\(1\)/.test(src))
 
@@ -81,11 +81,18 @@ const fbm = c.talkFallbackLine({ pairs: [{ thai: 'พี่ซ้อมกับ
 T('H2', 'after a failed rewrite: a short reaction in Ton\'s own gender, never a lesson sentence, not the same twice in a row',
   fbm.fallback && /ครับ/.test(fbm.thai) && !/ค่ะ|คะ|หนู/.test(fbm.thai) && /คะ/.test(fbf.thai) && !/ครับ/.test(fbf.thai) &&
   c.talkFallbackLine({}, c.talkLexicon([]), [{ who: 'app', text: fbm.thai }], true).thai !== fbm.thai)
-T('H3', 'the lesson word is optional, with a nudge after a few turns without one', /turn\.nudge = \(s\.sinceWord \|\| 0\) >= TALK\.nudgeAfter/.test(src) && /bring this one in now, naturally/.test(src) && /const chk = talkCheckFree\(out, ctx\.lex\)/.test(src))
+T('H3', 'the lesson word is optional, with a nudge after a few turns without one', /turn\.nudge = \(s\.sinceWord \|\| 0\) >= TALK\.nudgeAfter/.test(src) && /Do this NOW, in this turn/.test(src) && /const chk = talkCheckFree\(out, ctx\.lex\)/.test(src))
 
 // v812 (17 Dec report): Send button, English "report", a missing clip is never skipped
 T('I1', 'the Send button no longer passes the tap event as the answer', /onClick=\{\(\) => send\(\)\}>Send<\/button>/.test(src) && !/onClick=\{send\}/.test(src))
 T('I2', '"can I have the report" / "the report" stop the lesson', cmd('can i have the report') === 'stop' && cmd('the report please') === 'stop' && cmd('what is the report') === null)
 T('I3', 'a missing voice clip is retried and then spoken by the phone, never skipped', /one retry/.test(src) && /never skip part of a sentence silently/.test(src))
+// v812 (17 Dec: 0 of 18 words covered): six words per chat, a question whose answer is the word, a mic tone slip still counts, everyday words allowed
+const sw = { progress: { 'ซ้อม': { listened: true, spoken: false, tries: 0 } }, mistakes: [], facts: [] }
+c.talkApplyVerdict(sw, { mode: 'speak', words: ['ซ้อม'], line: 'วันนี้ซ้อมไหมครับ' }, { understood: true, acceptable: true, used_correctly: [] }, 'ซ่อมครับ')
+T('J1', 'a tone-mark slip from the microphone (ซ่อม for ซ้อม) still counts as said when that word was asked for', sw.progress['ซ้อม'].spoken)
+const ev = c.talkLexicon([{ thai: 'ชอบ' }])
+T('J2', 'everyday words (นาน แมว ทีวี คืน ค่อยๆ อีกที) pass the word check without being learnt', c.talkCheckFree({ thai: 'ผมชอบแมวครับ ดูทีวีนานๆ' }, ev).ok && c.talkCheckFree({ thai: 'คืนนี้ค่อยๆ ไปอีกที' }, ev).ok)
+T('J3', 'six words per chat; the rest carry over', /sessionWords: 6/.test(src) && /\.slice\(0, TALK\.sessionWords\)/.test(src) && /LESSON WORD FOR THIS TURN/.test(src) && /nudgeAfter: 1/.test(src))
 console.log('\n' + (fail ? fail + ' FAILED' : 'all passed') + ' (' + (pass + fail) + ' checks)')
 process.exit(fail ? 1 : 0)

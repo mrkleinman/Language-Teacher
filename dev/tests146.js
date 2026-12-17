@@ -9,7 +9,7 @@ T('A1', 'again / slower → repeat', cmd('อีกที') === 'repeat' && cmd(
 T('A2', 'I don\'t understand → help', cmd('ไม่เข้าใจ') === 'help' && cmd('ไม่เข้าใจครับ') === 'help' && cmd('แปลว่าอะไร') === 'help')
 T('A3', 'enough → stop', cmd('พอแล้ว') === 'stop' && cmd('พอแล้วครับ') === 'stop')
 T('A4', 'a real answer is never a command', cmd('ผมซ้อมมวยทุกวันครับ') === null && cmd('ผมไม่เข้าใจข่าวครับ') === null && cmd('') === null)
-T('B1', 'a finished-sounding answer is sent sooner than an open one', c.talkPauseMs('ผมซ้อมทุกวันครับ') < c.talkPauseMs('ผมซ้อม') && c.talkPauseMs('ใช่ค่ะ') === 1300 && c.talkPauseMs('ผมซ้อม') === 2600)
+T('B1', 'a finished-sounding answer is sent sooner than an open one', c.talkPauseMs('ผมซ้อมทุกวันครับ') < c.talkPauseMs('ผมซ้อม') && c.talkPauseMs('ใช่ค่ะ') === 1000 && c.talkPauseMs('ผมซ้อม') === 2000)
 T('C1', 'hands-free listens continuously in Thai, restarts when the phone ends recognition, and repeats slower after silence',
   /r\.continuous = true/.test(src) && /function hfRestart\(/.test(src) && /quietRepeatMs/.test(src) && /hfRepeat\(\)/.test(src))
 T('C2', 'the screen is kept awake (wake lock) and released when the lesson ends', /navigator\.wakeLock\.request\('screen'\)/.test(src) && /function finish\(done\) \{\n\s+stopRef\.current = true; hfClear\(\); try \{ recRef\.current && recRef\.current\.abort\(\) \} catch \(e\) \{\}; hfUnlock\(\)/.test(src))
@@ -26,7 +26,7 @@ T('D3', 'a reaction turn may leave the lesson word for later only when allowed (
   !c.talkCheckLine({ thai: 'ผมชอบด้วย คุณกินไหมครับ?', free: true }, lex, Object.assign({ freeOk: false }, turn)).ok &&
   !c.talkCheckLine({ thai: 'ผมชอบด้วย คุณกินไหมครับ?' }, lex, Object.assign({ freeOk: true }, turn)).ok)
 T('D4', 'the turn prompt makes the reply react to what the learner said (answer a question, respond to news) before one question',
-  /REACT to what they said/.test(src) && /if they asked you something, ANSWER it/.test(src) && /NOT an interview or a quiz/.test(src) && /set "free": true/.test(src))
+  /REACT to what they said/.test(src) && /if they asked you something, ANSWER it/.test(src) && /NOT an interview or a quiz/.test(src) && /A question is welcome but NOT needed every time/.test(src))
 T('D5', 'English typed or spoken goes to the teacher, is answered aloud in English, and is never judged as a Thai answer',
   /if \(talkIsEnglish\(a\)\) \{/.test(src) && /return askHelp\(true, a\)/.test(src) && /s\.log\.push\(\{ who: 'teacher', text: h \}\)/.test(src))
 T('D6', 'a reaction turn does not use up the word\'s tries', /if \(turn && !turn\.free\) turn\.words\.forEach/.test(src))
@@ -44,7 +44,7 @@ T('E4', 'listening proof: understanding a line counts every lesson word in it as
   st.progress['ข้าว'].listened && st.progress['ชอบ'].listened && !st.progress['ข้าว'].spoken && !st.progress['ชอบ'].spoken)
 T('E5', 'the partner remembers what the learner told it', st.facts[0] === 'goes to the gym every day' && /WHAT THE LEARNER HAS TOLD YOU/.test(src))
 T('E6', 'the turn prompt: the persona, react → tell or ask, the learner may lead, and a tell turn asks something only answerable if understood',
-  /Stay this person all lesson/.test(src) && /they may lead the conversation/.test(src) && /ASK ONE question they can only answer if they understood what you told them/.test(src) && /Vary how your turns start/.test(src))
+  /Stay this person all lesson/.test(src) && /they may lead the conversation/.test(src) && /in a way their reply will show whether they understood/.test(src) && /Vary how your turns start/.test(src))
 T('E7', 'English questions go in the report as things to learn', /'YOU ASKED \(things to learn\):'/.test(src) && /s\.asked\.push\(\{ q, a:/.test(src))
 T('E8', 'talk practice always uses the owner\'s server model, never Gemini', /AI_RUN_GEN_MODEL\.set\(ctx\.runId, aiServerModelId\(\)\)/.test(src) && c.aiServerModelId() !== c.GEMINI_DEFAULT_MODEL && !!c.aiServerModelId())
 T('E9', 'the help answer comes from the partner as a friend, not a help page', /Answer like that friend: warm, natural/.test(src))
@@ -71,5 +71,14 @@ const lp = c.talkLocalPlan({ topicTitle: 'At the gym' }, [1,2,3,4,5,6,7].map(i =
 T('G2', 'no planning request: scenes come from the track topic at once, every word in one scene', lp.scenes.length === 2 && lp.scenes[0].words.length === 5 && /At the gym/.test(lp.scenes[0].intro) && !/await talkAsk\(ctx, 'T_talk_plan'/.test(src))
 T('G3', 'the partner intro and scene notes are not read aloud (only corrections are)', /scene notes stay on screen, never read aloud/.test(src))
 T('G4', 'the report shows how long replies and the voice took', /'SPEED: '/.test(src) && /the voice took ' \+ vs\.toFixed\(1\)/.test(src))
+
+// v811 free chat (owner, 17 Dec: "yes build")
+const flex = c.talkLexicon([{ thai: 'ผม' }, { thai: 'ชอบ' }, { thai: 'ข้าว' }, { thai: 'กิน' }])
+T('H1', 'free chat: a line without a question, without the lesson word or a little long still passes; only unlearnt words fail',
+  c.talkCheckFree({ thai: 'ฮ่าๆ ผมชอบกินข้าวมากครับ' }, flex).ok && c.talkCheckFree({ thai: 'ผมชอบกินข้าว ผมชอบกินข้าว ผมชอบกินข้าว ผมชอบกินข้าว' }, flex).ok &&
+  /not on the learner's list, use others: ต้มยำ/.test(c.talkCheckFree({ thai: 'ผมชอบต้มยำ' }, flex).problems.join()))
+const fb = c.talkFallbackLine({ pairs: [{ thai: 'ผมชอบต้มยำ', english: 'x' }, { thai: 'ผมชอบกินข้าวครับ', english: 'I like eating rice.' }] }, flex, [])
+T('H2', 'after a failed rewrite: a lesson sentence that passes the check, else a plain reaction', fb.thai === 'ผมชอบกินข้าวครับ' && fb.fallback && c.talkFallbackLine({ pairs: [] }, flex, []).thai === 'อ๋อ เหรอ ครับ')
+T('H3', 'the lesson word is optional, with a nudge after a few turns without one', /turn\.nudge = \(s\.sinceWord \|\| 0\) >= TALK\.nudgeAfter/.test(src) && /bring this one in now, naturally/.test(src) && /const chk = talkCheckFree\(out, ctx\.lex\)/.test(src))
 console.log('\n' + (fail ? fail + ' FAILED' : 'all passed') + ' (' + (pass + fail) + ' checks)')
 process.exit(fail ? 1 : 0)

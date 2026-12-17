@@ -19496,7 +19496,7 @@ function BeltRankCard({ vocab, onNav, langName }) {
 const TALK_PROGRESS_KEY = 'tt-talk-progress'
 const TALK = { limitUsd: 0.5, maxWords: 16, rewrites: 1, triesPerScene: 3, rate: 0.7, repeatRate: 0.55,
   // hands-free (v808): after the learner pauses, send — sooner when the answer sounds finished (ends in a polite particle)
-  phraseGapMs: 180, pauseDoneMs: 1300, pauseOpenMs: 2600, quietRepeatMs: 12000 }
+  phraseGapMs: 180, pauseDoneMs: 1000, pauseOpenMs: 2000, hardMaxWords: 24, nudgeAfter: 3, quietRepeatMs: 12000 }
 const TALK_HF_KEY = 'tt-talk-handsfree'
 // what the learner said, as a hands-free command (Thai, because the mic listens in Thai), or null for a real answer
 // v811 (owner, 17 Dec: "พูดอีกครั้ง ผมไม่เข้าใจ…" was judged as an answer and the talk moved on): a short Thai request for help or a repeat,
@@ -19636,6 +19636,24 @@ function talkCheckLine(line, lex, turn) {
   if (turn && turn.mode === 'speak' && !free) { const has = (turn.words || []).filter(w => talkForms(w).some(f => flat.includes(f))); if (has.length) problems.push('must NOT say the answer word yourself: ' + has.join(', ')) }
   return { ok: !problems.length, problems, words: cover.words }
 }
+// v811 free chat (owner, 17 Dec: "too robotic"): a line is only refused for words the learner has not learnt (or a runaway length);
+// the lesson word, the question and the exact length are the model's job, not reasons to throw a line away
+function talkCheckFree(line, lex) {
+  const thai = String((line && line.thai) || '').trim(), problems = []
+  if (!thai) return { ok: false, problems: ['empty line'] }
+  if (/[A-Za-z]/.test(thai)) problems.push('Latin letters in the Thai line')
+  const cover = talkCoverLine(thai, lex)
+  if (cover.unknown.length) problems.push('these words are not on the learner\'s list, use others: ' + cover.unknown.slice(0, 6).join(', '))
+  if (cover.words.length > TALK.hardMaxWords) problems.push('far too long (' + cover.words.length + ' words): keep it to about 8')
+  return { ok: !problems.length, problems, words: cover.words }
+}
+// when even the rewrite uses an unlearnt word: one of the lesson's own sentences that passes the check (not used yet), else a plain reaction
+function talkFallbackLine(track, lex, log) {
+  const used = new Set((log || []).filter(e => e.who === 'app').map(e => e.text))
+  const p = ((track && track.pairs) || []).find(x => x && x.thai && !used.has(String(x.thai).trim()) && talkCheckFree({ thai: x.thai }, lex).ok)
+  return p ? { thai: String(p.thai).trim(), english: String(p.english || ''), romanization: String(p.romanization || p.roman || ''), fallback: true }
+    : { thai: 'อ๋อ เหรอ ครับ', english: 'Oh, really?', romanization: 'ǒo rə̌ə khráp', fallback: true }
+}
 function talkSaid(text, word) { const flat = String(text || '').replace(TALK_PUNCT_RX, ''); return talkForms(word).some(f => flat.includes(f)) }
 // lesson words from a track + the learner's words: focus (the track's targets the learner has met, overdue first), held back
 // ('new' words), approved (every non-new usable word: what the app's line may use)
@@ -19770,7 +19788,7 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
     'acceptable = understandable and a sensible reply (jokes, questions back and new topics are fine); used_correctly = which lesson words THEY said correctly in Thai; ' +
     'corrected_thai + reason_en only for a REAL error in their Thai, else ""; learner_fact = anything new they told you about themselves, in a few English words, else "". ' +
     'THEN write your next turn: SHORT, about 8 words, never more than ' + (TALK.maxWords - 2) + ' words in all: 1. REACT to what they said, in a few words: if they asked you something, ANSWER it as yourself (they may lead the conversation); if they told you something, respond to THAT. Never ignore it. ' +
-    '2. Then TELL or ASK as the turn\'s goal says. Vary how your turns start; do not repeat the shape of your last turn. End your turn with the ONE question mark (?); no other question in the turn. ' +
+    '2. Then add something of your own (a short story, an opinion, a joke) OR ask something. A question is welcome but NOT needed every time (at most one). Vary how your turns start; do not repeat the shape of your last turn. It is a chat between friends, not a lesson. ' +
     'Keep "english" short and leave "romanization" short too.\n' +
     'Return JSON only: {"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"","free":false,"thai":"...","english":"...","romanization":"..."} (leave the judging fields out when the learner has not spoken yet).'
   return fixed + PROMPT_CACHE_MARK +
@@ -19779,10 +19797,10 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
     (history ? 'CONVERSATION SO FAR:\n' + history + '\n' : '') +
     (last ? 'THE LEARNER JUST SAID: ' + last.answer + '\n(speech recognition: spaces may be missing, small slips are normal; they may answer in English to show they understood)\nYour last turn was: "' + last.line + '". Judge it, then write your next turn.\n'
       : 'The learner has not spoken yet: greet them / open the scene naturally, as yourself.\n') +
-    'THIS TURN\'S GOAL: ' + (turn.mode === 'listen'
-      ? 'TELL them something short about yourself or the scene that uses ' + turn.words.map(wordsEn).join(' and ') + ', then ASK ONE question they can only answer if they understood what you told them (yes/no, either/or, or what/where; a short answer is enough).'
-      : 'ASK ONE question whose natural answer needs them to SAY ' + turn.words.map(wordsEn).join(', ') + ' (do NOT say it yourself).') +
-    (turn.freeOk ? ' If the lesson word would not fit naturally right after what they said, skip it THIS turn only: just react, tell or ask something that keeps the talk going, and set "free": true.' : ' This turn MUST meet that goal (bring the talk round to it naturally).') +
+    'LESSON WORD YOU COULD BRING IN: ' + turn.words.map(wordsEn).join(', ') + (turn.mode === 'listen'
+      ? ' (use it yourself, in a way their reply will show whether they understood).'
+      : ' (steer so THEY would say it; do not say it yourself).') +
+    (turn.nudge ? ' You have not used a lesson word for a few turns: bring this one in now, naturally.' : ' Only if it fits naturally right after what they said; otherwise just keep the chat going.') +
     (st.sceneChanged ? ' This turn starts the new scene.' : '') + '\n' +
     (retry ? 'YOUR LAST TRY WAS REJECTED: ' + retry + '. Write a different turn that fixes this.\n' : '')
 }
@@ -19919,7 +19937,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     let verdictDone = false
     for (let skip = 0; skip < 4; skip++) {
       const turn = talkNextTurn(s)
-      if (turn) turn.freeOk = !!last && !s.lastFree   // after the learner spoke, the reply may react without the lesson word, never twice in a row
+      if (turn) { turn.freeOk = true; turn.nudge = (s.sinceWord || 0) >= TALK.nudgeAfter }   // v811 free chat: the lesson word is optional; after a few turns without one, a nudge
       if (!turn) { if (last && !verdictDone) talkApplyVerdict(s, prevTurn, null, answerText); await finish(true); return }
       if (s.sceneChanged) { s.log.push({ who: 'note', text: s.scenes[turn.scene].intro }); }
       let retry = '', got = null
@@ -19933,15 +19951,16 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
           if (out.corrected_thai && !out.acceptable) s.log.push({ who: 'note', text: 'Better: ' + out.corrected_thai + (out.reason_en ? ' — ' + out.reason_en : '') })
           const again = talkNextTurn(s); if (!again) { await talkSave(track, s); await finish(true); return }
           /* v811: the line is checked against the words it was asked to use (switching the goal here rejected 5 of 6 first tries) */ }
-        const chk = talkCheckLine(out, ctx.lex, turn)
+        const chk = talkCheckFree(out, ctx.lex)
         if (chk.ok) { got = out; break }
         retry = chk.problems.join('; ')
         talkEvent(s, 'rejected', (out && out.thai ? out.thai + ' — ' : '') + retry)
       }
-      if (!got) { talkEvent(s, 'rejected', 'no approved line after ' + (TALK.rewrites + 1) + ' tries for ' + turn.words.join(', ') + ': it waits'); turn.words.forEach(w => { s.progress[w].tries = (s.progress[w].tries || 0) + 1 }); continue }   // this word waits; try the next one
+      if (!got) { got = talkFallbackLine(track, ctx.lex, s.log); talkEvent(s, 'rejected', 'no approved line after ' + (TALK.rewrites + 1) + ' tries: a ready-made line was used (' + got.thai + ')') }
       s.sceneChanged = false
       turn.line = String(got.thai).trim(); turn.english = String(got.english || ''); turn.roman = String(got.romanization || '')
-      turn.free = !!(got.free && turn.freeOk); s.lastFree = turn.free
+      turn.free = !turn.words.some(w => talkSaid(turn.line, w)); s.lastFree = turn.free
+      s.sinceWord = turn.free ? (s.sinceWord || 0) + 1 : 0
       s.turn = turn
       s.log.push({ who: 'app', text: turn.line, english: turn.english, roman: turn.roman })
       await talkSave(track, s)

@@ -102,4 +102,8 @@ const s5 = { progress: { 'ข่าว': { listened: true, spoken: false, tries:
 c.talkApplyVerdict(s5, { mode: 'speak', words: ['ข่าว'], line: 'วันนี้มีข่าวอะไรไหมครับ' }, { understood: true, acceptable: true, used_correctly: [] }, 'วันนี้ผมไม่มีข่าวอะไรครับ')
 T('J5', 'a lesson word that is really in the learner\'s text counts as said even when the judge forgot to list it', s5.progress['ข่าว'].spoken && !s5.progress['ลง'].spoken && /log: \(st\.log \|\| \[\]\)\.slice\(-40\)/.test(src))
 T('J6', 'a laugh/filler opener is dropped when a recent line already had one', c.talkTrimFiller('ฮ่าๆ ซ้อมไหมครับ', [{ who: 'app', text: 'โอ้ เก่งจัง' }]) === 'ซ้อมไหมครับ' && c.talkTrimFiller('ฮ่าๆ ซ้อมไหมครับ', [{ who: 'app', text: 'ซ้อมไหมครับ' }]) === 'ฮ่าๆ ซ้อมไหมครับ')
+T('K1', 'a "correction" that only swaps in a lesson word the learner did not say is treated as a mic slip', c.talkMicSuspect({ 'ลง': {} }, 'ผมไปหนอง', 'ผมไปลง') && !c.talkMicSuspect({ 'ลง': {} }, 'ผมไปลง', 'ผมไปลงครับ'))
+const rp = c.talkPickCandidate({ thai: 'ซ้อมกับกระสอบทรายที่บ้านไหมครับ', more: [{ thai: 'ร้านไหนครับ' }] }, c.talkLexicon([{ thai: 'ซ้อม' }, { thai: 'กับ' }, { thai: 'กระสอบทราย' }, { thai: 'ที่บ้าน' }, { thai: 'ร้าน' }, { thai: 'ไหน' }]), [], [{ who: 'app', text: 'ซ้อมกับกระสอบทรายที่บ้านไหมครับ' }])
+T('K2', 'a question that closely repeats one of the last turns is not chosen when another passes', rp.line && rp.line.thai === 'ร้านไหนครับ')
+T('K3', 'one chat runs through every segment of the track, newest words first', /function addSegment\(s\)/.test(src) && /b\.intro\)\.localeCompare\(String\(a\.intro\)\)|String\(b\.intro\)\.localeCompare/.test(src) && /THEY ASKED YOU SOMETHING/.test(src))
 process.exit(fail ? 1 : 0)

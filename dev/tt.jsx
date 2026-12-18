@@ -15399,7 +15399,8 @@ function kanaToRomaji(reading) {
     if (one === 'は' || one === 'へ') {
       const prev = s[i - 1], next = s[i + 1]
       const boundary = !next || /[、。？！\s]/.test(next)
-      const isParticle = boundary || (prev && !/[ぁ-ゟ]/.test(prev)) ||
+      // v818: a は / へ right after punctuation or a space starts a word (今日、はしる？ = hashiru, was "washiru"); after a katakana or kanji word it is the particle
+      const isParticle = boundary || (prev && (jaRules818On() ? /[\u30A0-\u30FF\u4E00-\u9FFF\u3005]/.test(prev) : !/[ぁ-ゟ]/.test(prev))) ||
                          (s.slice(0, i + 1) === 'こんにちは') || (s.slice(0, i + 1) === 'こんばんは')
       if (isParticle) { out += (one === 'は' ? 'wa' : 'e'); i += 1; continue }
     }
@@ -31700,6 +31701,8 @@ const SCENE_COMPATIBLE_DOMAINS = [
   ['places & travel', 'plans & schedule', 'shopping & payment'],
   ['home', 'plans & schedule', 'household actions'],
   ['identity & names', 'parting & greetings'],
+  ['media & hobbies', 'plans & schedule', 'phone & messages'],   // v818 (Japanese only: these domains exist only for Japanese words)
+  ['phone & messages', 'plans & schedule', 'places & travel'],
 ]
 const SCENE_FLEXIBLE_DOMAINS = new Set(['general conversation', 'discourse & logic', 'feelings'])
 function sceneClusterCompatibility(targetIds, byId) {
@@ -31787,7 +31790,13 @@ const TARGET_DOMAINS = [
   ['places & travel', /\b(station|airport|hotel|temple|market|travel|trip|road|direction|left|right|near|far|map|beach|city|province|bus|train|taxi|car|drive|tickets?|rent|flight|passport|luggage|convenience store)\b/],
   ['colours & things', /\b(colou?rs?|red|yellow|blue|green|white|black|pink|purple|orange|brown|knife|spoon|fork|tool|scissors|pen|bag|box|bottle|bowl|plate)\b/],
 ]
+// v818 (Japanese tracks: book, movie, photo and phone counted as "general conversation", so the planner dropped them into a restaurant scene) — Japanese words get these domains first
+const JA_EXTRA_DOMAINS = [
+  ['media & hobbies', /\b(books?|movies?|films?|photos?|pictures?|music|songs?|games?|read|write|draw|hobby|hobbies|watch|tv|television|camera)\b/],
+  ['phone & messages', /\b(phone|call|email|e-mail|message|text|letter|send|smartphone)\b/],
+]
 function targetSemanticDomain(t) {
+  if (t && t.japanese && !t.thai && jaRules818On()) { const en0 = String(t.english || '').toLowerCase(); const h = JA_EXTRA_DOMAINS.find(([, re]) => re.test(en0)); if (h) return h[0] }
   const th = (t && (t.thai || t.t)) || ''
   if (typeof THAI_NUMBER_WORDS !== 'undefined' && THAI_NUMBER_WORDS.includes(th)) return 'numbers & prices'
   const en = String((t && (t.english || t.e)) || '').toLowerCase()
@@ -31823,6 +31832,7 @@ async function planTargetScenes(targets, contract, o) {
     'Mini-scenes may have very different sizes (2 words or 10 words is fine) — never split a domain just to balance the sizes. The domain hint after each word is a suggestion.\n' +
     // v705 (blind review of relay run 12: ทางออก, ตั๋ว and เช่า were put in "meeting at the bus stop and crossing the bridge" — an exit and
     // a ticket with no station or vehicle) — a Thai Daily scene stays small and its premise gives every word a reason to be said there
+    (c.lang === 'ja' && jaRules818On() ? 'Keep each mini-scene to at most 6 words and give it its OWN small situation (at the restaurant · deciding how to get home · talking about a film they saw): its localPremise must give EVERY word in it a natural reason to be said there — never put book, film, photo, phone or airport words into a restaurant scene just because the lesson began there.\n' : '') +
     ((c.lang || 'th') === 'th' && dailyV693On() ? 'Keep each mini-scene to at most 6 words. Its localPremise must give EVERY word in it a natural reason to be said there (a ticket needs a bus, train or ticket counter; an exit needs a station, mall or cinema; renting needs a thing to rent) — a word that does not fit goes to another scene or a new one.\n' : '') + '\n' +
     targets.map(t => t.id + ': ' + surf(t) + ' = ' + (t.english || '') + ' (' + targetLinguisticRole(t, c.lang || 'th') + ') [domain: ' + targetSemanticDomain(t) + ']').join('\n') +
     '\n\nReply ONLY with JSON: {"scenes":[{"purpose":"...","localPremise":"A and B ... (one sentence)","location":"...","immediateGoal":"...","targetIds":[1,2]}]}'
@@ -36475,6 +36485,19 @@ async function finaliseMainTrack(track, adapter, ctx) {
     if (cl.fixed.length) log && log('  🔧 LOCAL_REPAIR cue listener (no paid call): ' + cl.fixed.length + ' cue(s) now name / refer to the person spoken to: ' + cl.fixed.slice(0, 4).map(x => '"' + x.before.slice(0, 50) + '" → "' + x.after.slice(0, 50) + '"').join(' | ')) }
   if (dailyV693On() && adapter.lang === 'th' && thaiRules816On()) { const rb = thaiDropRepeatedBridges(t.pairs); t = { ...t, pairs: rb.pairs }
     if (rb.dropped.length) log && log('  🔧 LOCAL_REPAIR repeated line (no paid call): ' + rb.dropped.length + ' bridge line(s) that only repeated the line before were removed: ' + rb.dropped.slice(0, 4).join(' | ')) }
+  // v818 (owner review of the 10-18 Dec Japanese tracks) — rules in code, no paid call: の？ on bare casual yes/no questions, cue wording,
+  // at most two lines in a row from one speaker, a bridge line that only repeats an earlier line removed
+  if (adapter.lang === 'ja' && jaRules818On()) { try {
+    const reg = canonicalJapaneseSpeechStyle(t.speechStyle || t.register || JA_REGISTER_DEFAULT)
+    if (reg !== 'polite') { let nq = 0; t = { ...t, pairs: (t.pairs || []).map(p => { if (!p || classifyTrackPair(p) === 'FRAMING') return p; const q = jaAddNoQuestion(p); if (q) { nq++; return q } return p }) }
+      if (nq) log && log('  🔧 LOCAL_REPAIR の？ (no paid call): ' + nq + ' casual yes/no question(s) without a question word now end in の？') }
+    const rb = jaDropRepeatedLines(t.pairs); t = { ...t, pairs: rb.pairs }
+    if (rb.dropped.length) log && log('  🔧 LOCAL_REPAIR repeated line (no paid call): ' + rb.dropped.length + ' bridge line(s) that only said an earlier line again were removed: ' + rb.dropped.slice(0, 4).join(' | '))
+    const sr = jaSpeakerRunPass(t.pairs, t); t = { ...t, pairs: sr.pairs }
+    if (sr.flipped.length) log && log('  🔧 LOCAL_REPAIR speaker runs (no paid call): ' + sr.flipped.length + ' line(s) moved to the other speaker so no one speaks three times in a row')
+    const cp = jaFinalCuePass(t.pairs, t); t = { ...t, pairs: cp.pairs }
+    if (cp.fixed.length) log && log('  🔧 LOCAL_REPAIR cue wording (no paid call): ' + cp.fixed.length + ' cue(s) fixed (speaker letter, described speaker, wrong person): ' + cp.fixed.slice(0, 3).map(x => '"' + String(x.before).slice(0, 50) + '" → "' + String(x.after).slice(0, 50) + '"').join(' | '))
+  } catch (e) { log && log('  ⚠ v818 Japanese rules skipped: ' + String(e && e.message || e).slice(0, 100)) } }
 
   // v655 §22 — the learner text is FROZEN here (after quota recovery and coherence repair); pronunciation is
   // built from this exact text, and any later text change is detected as STALE and rebuilt before the audit
@@ -38951,7 +38974,10 @@ async function _jaFinaliseMetadata(pairs, ctx) {
     if (!p || !p.japanese) return p
     const _nf = jaFixNaniReading(p)
     if (_nf.fixed && ctx && ctx.onLog) ctx.onLog('  🔤 NANI_READING_FIXED "' + p.japanese + '" → ' + _nf.pair.reading)
-    const q = { ..._nf.pair }
+    let q = { ..._nf.pair }
+    // v818 — the reading is repaired from the sentence first (a kana-only line IS its reading; letters or missing kana → the words' readings;
+    // 来 read by what follows it); the romaji below is then rebuilt from the repaired reading
+    if (jaRules818On()) { const rr = jaRepairPairReading(q); q = rr.pair; if (rr.fixes.length && ctx && ctx.onLog) ctx.onLog('  🔤 READING_REPAIRED "' + q.japanese + '": ' + rr.fixes.join('; ')) }
     // particle は/へ/を are romanised wa/e/o (Hepburn) — a kana-literal comparison would call
     // correct romaji wrong and overwrite "kyou wa ii" with "kyouhaii"
     const PART = { 'は': 'wa', 'へ': 'e', 'を': 'o' }
@@ -38961,7 +38987,7 @@ async function _jaFinaliseMetadata(pairs, ctx) {
       q.words = q.segments.map(s => ({ p: s.romaji || s.surface, e: s.english || '' }))
     }
     const segs = Array.isArray(q.segments) ? q.segments.filter(Boolean) : []
-    const segsGood = segs.length && segs.every(segOk)
+    const segsGood = segs.length && segs.every(segOk) && (!jaRules818On() || !q.reading || jaHira(jaStripPunct(segs.map(s => s.type === 'punct' ? '' : (s.reading || s.surface)).join(''))) === jaHira(jaStripPunct(q.reading)))
     const segRomaji = segsGood ? segs.map(s => s.romaji).join(' ') + (/[？?]\s*$/.test(q.japanese) ? '?' : /[。.]\s*$/.test(q.japanese) ? '.' : '') : ''
     const sentOk = romajiMatchesReading(q.romaji || q.phonetic, q.reading) || (segsGood && romajiKey(q.romaji || q.phonetic) === romajiKey(segRomaji))
     if (q.reading && !/[一-鿿]/.test(q.reading) && !sentOk) { q.romaji = segsGood ? segRomaji : kanaToRomaji(q.reading); q.phonetic = q.romaji }
@@ -58547,6 +58573,7 @@ function auditJapaneseReading(pair) {
     else problems.push('reading still contains kanji: ' + rd)
   }
   if (/[\u3040-\u30FF\u4E00-\u9FFF]/.test(ro)) problems.push('romaji contains kana or kanji: ' + ro)
+  if (jaRules818On() && jp && rd) jaReadingShapeProblems(jp, rd).forEach(x => problems.push(x))     // v818: まwell / もうくた
   // Romaji must be derivable from the reading: transcribe the kana and compare
   // letter-for-letter, ignoring spacing and apostrophes.
   if (rd && ro && !/[\u4E00-\u9FFF]/.test(rd)) {
@@ -65647,6 +65674,214 @@ const JA_RECALL_POLICY_GRAMMAR = 'Particles, the copula and normal inflection of
 const JA_GATE_SYSTEM_GRAMMAR = 'GRAMMAR is limited to the list under "GRAMMAR FOR THIS LEARNER" in the next message: nothing else is free, not even normal inflection of allowed words. If an idea needs another word or grammar point, choose a simpler idea.\n'
 const JA_NO_QUESTION_TEXT = 'QUESTIONS: in casual speech a yes/no question that has no question word (何 どこ いつ なぜ どれ どう いくら 誰 …) ends in の？ rather than a bare rising verb: 来るの？ 食べるの？ 忙しいの？ 好きなの？ (a noun or な-adjective takes なの？). Questions with a question word stay as they are; in polite speech use か. PRONOUNS: when 私 あなた 彼 彼女 are in ALLOWED CONTENT, use one of them in a recall where a real speaker would say it (a contrast, a question, a first mention).\n'
 function jaNoQuestionRule() { return jaNoQuestionOn() ? JA_NO_QUESTION_TEXT : '' }
+// ══ v818 — JAPANESE TRACK RULES IN CODE (owner review of the 10-18 Dec Japanese tracks) ═══════════════════════════════════════════════════
+// "check for accuracy, mistakes, overcomplexity … missing characters or phonetics" → "fix all these issues". Found in the exports:
+//   • a reading "ごちそうさま！まwell。" (romaji "mawell") and "バス、もうくた？" (来た read くた) passed with "pronunciation 0 issues", while the
+//     correct line 今日、走る？ was flagged (はしる romanised "washiru": a は after a comma was taken for the particle);
+//   • cues with a speaker letter ("whether A is getting up", "Thanks A, says …") and the wrong person ("Say she hasn't told the friend" on
+//     Kenji's own line);
+//   • casual yes/no questions with no question word still ending bare (始めた？ 覚えた？), three lines in a row from one speaker, a line
+//     said again a few lines later.
+// All of it is repaired here in code (no paid call). One switch: localStorage 'tt-ja-rules818' = 'off' (this device) restores v817; the
+// test harness keeps it off with the の？ rule (tt-ja-noq) unless a test asks for it.
+function jaRules818On() { try { return jaNoQuestionOn() && (typeof localStorage === 'undefined' || localStorage.getItem('tt-ja-rules818') !== 'off') } catch (e) { return true } }
+const JA_KANJI_RE = /[\u4E00-\u9FFF\u3005]/
+const JA_PUNCT_CLASS = '[\\s\\u3000、。，．？！?!,.…「」『』・〜~（）()]*'
+function jaHira(s) { return String(s || '').replace(/[\u30A1-\u30F6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60)) }
+function jaStripPunct(s) { return String(s || '').replace(/[\s\u3000、。，．？！?!,.…「」『』・〜~（）()]/g, '') }
+// the reading of every kanji run of the sentence, found by anchoring on the sentence's own kana (バス、もう来た？ vs ばす、もうくた？ → 来 = く).
+// Returns null when the reading cannot be aligned (then nothing is repaired from it).
+function jaAlignKanjiRuns(jp, rd) {
+  const src = String(jp || ''), parts = []
+  let i = 0
+  while (i < src.length) {
+    const ch = src[i]
+    if (JA_KANJI_RE.test(ch)) { let j = i; while (j < src.length && JA_KANJI_RE.test(src[j])) j++; parts.push({ kanji: src.slice(i, j), next: src.slice(j, j + 2) }); i = j; continue }
+    if (/[\u3040-\u30FFー]/.test(ch)) { parts.push({ kana: ch }); i++; continue }
+    i++     // punctuation / spaces are matched loosely between the pieces
+  }
+  if (!parts.some(p => p.kanji)) return null
+  const esc = c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const kanaCls = c => { const h = jaHira(c); if (c === 'ー') return '(ー)'; const k = /[\u3041-\u3096]/.test(h) ? String.fromCharCode(h.charCodeAt(0) + 0x60) : h; return '([' + esc(h) + esc(k) + '])' }
+  let re = '^(' + JA_PUNCT_CLASS + ')'
+  parts.forEach(p => { re += (p.kanji ? '([^\\s\\u3000、。，．？！?!,.…]+?)' : kanaCls(p.kana)) + '(' + JA_PUNCT_CLASS + ')' })
+  let m = null
+  try { m = new RegExp(re + '$').exec(String(rd || '')) } catch (e) { return null }
+  if (!m) return null
+  const groups = m.slice(1), runs = []
+  parts.forEach((p, k) => { if (p.kanji) runs.push({ kanji: p.kanji, next: p.next, group: 1 + 2 * k, reading: groups[1 + 2 * k] }) })
+  return { groups, runs }
+}
+// 来 alone is read く / き / こ by what follows it (来る · 来た 来て 来ます · 来ない 来よう 来い)
+function jaKuruReadingFor(next) {
+  const n = jaHira(next || '')
+  if (/^(た|て|ま|ち)/.test(n)) return 'き'
+  if (/^(る|れば)/.test(n)) return 'く'
+  if (/^(な|よ|い|さ|ず|ら|れ)/.test(n)) return 'こ'
+  return null
+}
+function jaRepairKanjiReadings(jp, rd) {
+  const al = jaAlignKanjiRuns(jp, rd)
+  if (!al) return { reading: rd, fixes: [] }
+  const g = al.groups.slice(), fixes = []
+  al.runs.forEach(r => {
+    if (r.kanji !== '来') return
+    const want = jaKuruReadingFor(r.next)
+    if (want && jaHira(r.reading) !== want) { fixes.push('来' + r.next.slice(0, 1) + ': ' + r.reading + ' → ' + want); g[r.group] = want }
+  })
+  return { reading: fixes.length ? g.join('') : rd, fixes }
+}
+// reading problems the alignment audit names (v818): letters inside the reading, kana of the sentence missing from it, 来 read wrongly
+function jaReadingShapeProblems(jp, rd) {
+  const out = []
+  if (!rd) return out
+  if (/[A-Za-z]/.test(rd)) out.push('reading contains Latin letters: ' + rd)
+  const want = jaHira(jaStripPunct(jp)).replace(/[\u4E00-\u9FFF\u3005]/g, ''), have = jaHira(jaStripPunct(rd))
+  let k = 0; for (const ch of have) if (k < want.length && ch === want[k]) k++
+  if (k < want.length) out.push('reading leaves out kana of the sentence: ' + rd)
+  const kr = jaRepairKanjiReadings(jp, rd)
+  if (kr.fixes.length) out.push('kanji read wrongly: ' + kr.fixes.join(', '))
+  return out
+}
+// repairs one final pair's reading (and its segments) before the romaji is rebuilt from it
+function jaRepairPairReading(p) {
+  if (!p || !p.japanese) return { pair: p, fixes: [] }
+  const q = { ...p }, fixes = []
+  const segs = Array.isArray(q.segments) ? q.segments.map(s => s ? { ...s } : s) : null
+  const noKanji = !JA_KANJI_RE.test(q.japanese)
+  // 1 · a sentence written only in kana IS its reading
+  if (noKanji && jaHira(jaStripPunct(q.reading)) !== jaHira(jaStripPunct(q.japanese))) { fixes.push('reading "' + (q.reading || '') + '" → the sentence itself'); q.reading = q.japanese }
+  if (segs) segs.forEach(s => { if (s && s.surface && !JA_KANJI_RE.test(s.surface) && s.type !== 'punct' && s.reading != null && jaHira(jaStripPunct(s.reading)) !== jaHira(jaStripPunct(s.surface))) { s.reading = s.surface; s.romaji = kanaToRomaji(s.surface) } })
+  // 2 · a reading with letters or missing kana: the segments' own readings, when they rebuild the sentence
+  if (!noKanji && jaReadingShapeProblems(q.japanese, q.reading).some(x => /Latin|leaves out/.test(x)) && segs && segs.length) {
+    const ok = segs.every(s => s && (s.type === 'punct' || (s.reading && !/[A-Za-z\u4E00-\u9FFF]/.test(s.reading))))
+    if (ok && jaStripPunct(segs.map(s => s.surface || '').join('')) === jaStripPunct(q.japanese)) {
+      const rebuilt = segs.map(s => s.type === 'punct' ? s.surface : s.reading).join('')
+      if (!jaReadingShapeProblems(q.japanese, rebuilt).some(x => /Latin|leaves out/.test(x))) { fixes.push('reading "' + q.reading + '" → rebuilt from the words'); q.reading = rebuilt }
+    }
+  }
+  // 3 · 来 read by what follows it, in the sentence and in its word tiles
+  const kr = jaRepairKanjiReadings(q.japanese, q.reading)
+  if (kr.fixes.length) { fixes.push(kr.fixes.join(', ')); q.reading = kr.reading }
+  if (segs) segs.forEach(s => { if (s && s.surface && /来/.test(s.surface)) { const r2 = jaRepairKanjiReadings(s.surface, s.reading); if (r2.fixes.length) { s.reading = r2.reading; s.romaji = kanaToRomaji(r2.reading) } } })
+  if (segs) q.segments = segs
+  return { pair: fixes.length || segs ? q : p, fixes }
+}
+// ── の？: a casual yes/no question with no question word ends in の (始めた？ → 始めたの？), the line's reading, romaji and words too ──
+const JA_QUESTION_WORD_RE = /(何|なに|なん|どこ|どちら|どっち|どれ|どの|どんな|どう|誰|だれ|いつ|いくら|いくつ|なぜ|なんで|どうして)/
+function jaNoQuestionEdit(jp) {
+  const s = String(jp || ''), m = /^([\s\S]*?)([？?])\s*$/.exec(s)
+  if (!m) return null
+  const body = m[1], last = body.split(/[。！!]/).pop()
+  if (!last || JA_QUESTION_WORD_RE.test(last)) return null
+  const core = last.replace(/[、\s]+$/, '')
+  if (!/[るうくすつぬむぶぐたい]$/.test(core)) return null                       // verbs, past, adjectives; a bare noun (本？) is left alone
+  if (/(ない|いい|ます|です|でしょ|[おこごそぞとどのほぼぽもよろょ]う)$/.test(core)) return null   // invitations 〜ない？, いい？, polite, volitional 行こう？
+  if (/(の|か|かな|っけ|ね|よ|じゃん|よね)$/.test(core)) return null
+  return body + 'の' + m[2]
+}
+function jaAddNoQuestion(p) {
+  const nj = p && jaNoQuestionEdit(p.japanese)
+  if (!nj) return null
+  const q = { ...p, japanese: nj }
+  if (q.reading) q.reading = /[？?]\s*$/.test(q.reading) ? q.reading.replace(/([？?])\s*$/, 'の$1') : q.reading + 'の'
+  for (const f of ['romaji', 'phonetic']) if (q[f]) q[f] = /\?\s*$/.test(q[f]) ? q[f].replace(/\s*\?\s*$/, ' no?') : q[f] + ' no'
+  if (Array.isArray(q.segments) && q.segments.length) {
+    const segs = q.segments.slice(); let at = segs.length
+    while (at > 0 && segs[at - 1] && (segs[at - 1].type === 'punct' || /^[？?！!。、]+$/.test(segs[at - 1].surface || ''))) at--
+    segs.splice(at, 0, { surface: 'の', lemma: 'の', reading: 'の', romaji: 'no', english: '(question)', type: 'grammar' })
+    q.segments = segs
+    if (Array.isArray(q.words)) q.words = segs.filter(x => x && x.type !== 'punct').map(x => ({ p: x.romaji || x.surface, e: x.english || '' }))
+  }
+  q._noQuestionAdded = true
+  return q
+}
+// ── cues: a speaker letter, a described speaker, the speaker as "she / he" on their own line ──
+const JA_CUE_THIRD_VERBS = 'says|asks|tells|thanks|adds|mentions|signs|agrees|suggests|offers|admits|explains|apologises|apologizes|invites|replies|answers|checks|confirms|wishes|greets|reminds|reassures|promises|wonders'
+function jaCueSelfSubject(rest) {
+  // "she hasn't told …" → "you haven't told …"
+  const map = [[/^(?:he|she|they)\s+hasn'?t\b/i, "you haven't"], [/^(?:he|she|they)\s+has\b/i, 'you have'], [/^(?:he|she|they)\s+isn'?t\b/i, "you aren't"], [/^(?:he|she|they)\s+is\b/i, 'you are'],
+    [/^(?:he|she|they)\s+wasn'?t\b/i, "you weren't"], [/^(?:he|she|they)\s+was\b/i, 'you were'], [/^(?:he|she|they)\s+doesn'?t\b/i, "you don't"], [/^(?:he|she|they)\s+does\b/i, 'you do'],
+    [/^(?:he|she|they)'s\s+(?=(been|gotten|got|done|made|told|seen|had|eaten|finished|forgotten|written|read|already)\b)/i, "you've "], [/^(?:he|she|they)'s\b/i, "you're"],
+    [/^(?:he|she|they)('ll|'d|'ve|'re|\s+will|\s+would|\s+can|\s+could|\s+should|\s+might|\s+must|\s+are|\s+have|\s+haven'?t|\s+don'?t|\s+do|\s+aren'?t|\s+were)\b/i, null]]
+  for (const [re, rep] of map) { const m = re.exec(rest); if (m) return rep == null ? 'you' + m[1] + rest.slice(m[0].length) : rep + rest.slice(m[0].length) }
+  const m = /^(?:he|she|they)\s+([a-z]+?)(ies|es|s)\b/i.exec(rest)
+  if (m && !/^(is|was|has|does)$/i.test(m[1] + m[2])) { const v = m[2] === 'ies' ? m[1] + 'y' : /(sh|ch|ss|x|o)$/.test(m[1]) && m[2] === 'es' ? m[1] : m[2] === 'es' ? m[1] + 'e' : m[1]; return 'you ' + v + rest.slice(m[0].length) }
+  return null
+}
+function jaCueExtraFix(cue, speaker, english, me, you) {
+  let s = String(cue || '')
+  if (!s || (speaker !== 'A' && speaker !== 'B')) return s
+  const nameOf = L => L === me.letter ? (me.name || 'yourself') : (you.name || 'your friend')
+  // a description ("Thanks A, says today was fun, and signs off") → an instruction
+  s = s.replace(/^(\s*)(Thanks|Says|Asks|Tells|Adds|Mentions|Agrees|Suggests|Offers|Admits|Explains|Invites|Replies|Answers|Checks|Confirms|Greets|Reminds|Reassures|Promises)\b/, (m, sp, v) => sp + v.replace(/s$/, ''))
+  s = s.replace(new RegExp('([,;]\\s+|\\band\\s+|\\bthen\\s+)(' + JA_CUE_THIRD_VERBS + ')\\b', 'g'), (m, pre, v) => pre + v.replace(/ies$/, 'y').replace(/(sh|ch|ss|x)es$/, '$1').replace(/s$/, ''))
+  // a speaker letter used as a person (not "A" opening a sentence)
+  s = s.replace(/(^|[^.!?:"“]\s+|[,;(]\s*)\b(A|B)\b(?![\w'’-])/g, (m, pre, L, off) => (off === 0 && pre === '' ) ? m : pre + nameOf(L))
+  // the speaker described as he / she / they on their own first-person line ("Say she hasn't told the friend yet …" said by Kenji)
+  if (/\b(I|I'm|I'll|I've|I'd|me|my|mine|we|we're|we'll|let's|us)\b/.test(String(english || ''))) {
+    s = s.replace(/^(\s*(?:Say|Admit|Mention|Explain|Tell (?:him|her|[A-Z][a-z]+)|Tell your friend)(?:,?\s+(?:that|sorry,?|casually,?))?\s+)((?:he|she|they)\b.*)$/i, (m, lead, rest) => {
+      const r = jaCueSelfSubject(rest); return r == null ? m : lead + r })
+    s = s.replace(/\bthe friend\b/g, 'your friend')
+  }
+  return s
+}
+function jaFinalCuePass(pairs, track) {
+  const sc = (track && track.sceneContract) || {}, scene = (track && track.scene) || {}
+  const ch = sp => { const c = (sc.characters || []).find(x => x && x.speaker === sp) || {}; const desc = c.description || (sp === 'A' ? scene.characterA : scene.characterB) || ''
+    const nm = String(c.name || _sceneEnglishName(desc) || '').trim()
+    return { name: /^[A-Za-z][A-Za-z'-]+$/.test(nm) ? nm : '', gender: _sceneCharGender(desc), letter: sp } }
+  const A = ch('A'), B = ch('B'), fixed = []
+  let out = (pairs || []).map(p => {
+    if (!p || (p.speaker !== 'A' && p.speaker !== 'B') || classifyTrackPair(p) === 'FRAMING') return p
+    const me = p.speaker === 'A' ? A : B, you = p.speaker === 'A' ? B : A, upd = {}
+    for (const f of ['prompt', 'cue']) if (typeof p[f] === 'string' && p[f]) { const v = jaCueExtraFix(p[f], p.speaker, p.english, me, you); if (v !== p[f]) upd[f] = v }
+    if (!Object.keys(upd).length) return p
+    fixed.push({ before: p.prompt || p.cue, after: upd.prompt || upd.cue })
+    return { ...p, ...upd }
+  })
+  try { out = fixCueAddressees(out, track, null).pairs } catch (e) {}
+  return { pairs: out, fixed }
+}
+// ── no more than two lines in a row from one speaker: the middle line of three goes to the other speaker ──
+function jaSpeakerRunPass(pairs, track) {
+  const out = (pairs || []).slice(), flipped = []
+  const names = (() => { try { return _trackSpeakerNames(track).filter(Boolean) } catch (e) { return [] } })()
+  for (let i = 2; i < out.length; i++) {
+    const a = out[i - 2], b = out[i - 1], c = out[i]
+    if (!a || !b || !c || !/^[AB]$/.test(b.speaker || '') || a.speaker !== b.speaker || b.speaker !== c.speaker) continue
+    if (classifyTrackPair(b) === 'FRAMING') continue
+    const cue = String(b.prompt || b.cue || ''), en = String(b.english || '')
+    if (names.some(n => n && n.length > 1 && (cue.includes(n) || en.includes(n)))) continue       // a cue that names someone stays with its speaker
+    if (/\b(he|she|him|her|his|hers)\b/i.test(en)) continue                                       // a third person in the line: the pronouns are not about the listener
+    const other = b.speaker === 'A' ? 'B' : 'A', upd = { speaker: other }
+    for (const f of ['prompt', 'cue']) if (typeof b[f] === 'string') upd[f] = _swapCuePronouns(b[f])
+    if (b.speakerDisplayName) { const sc = (track && track.sceneContract && track.sceneContract.characters) || []; const c2 = sc.find(x => x && x.speaker === other); if (c2 && c2.name) upd.speakerDisplayName = c2.name }
+    out[i - 1] = { ...b, ...upd, _speakerRunFixed: true }
+    flipped.push(i - 1)
+  }
+  return { pairs: out, flipped }
+}
+// ── a line that only says an earlier line again (じゃあ、本の写真ある？ … 本の写真、ある？) — only a bridge line goes; a target line counts toward its 3 ──
+function jaNormLine(jp) { return jaStripPunct(String(jp || '').replace(/^(じゃあ|ねえ|ああ|あ|うん|ほら|えっと|え)[、,\s]*/, '')).replace(/(よ|ね|よね|の)$/, '') }
+function jaDropRepeatedLines(pairs) {
+  const seen = new Set(), dropped = [], out = []
+  ;(pairs || []).forEach(p => {
+    const k = p && p.japanese ? jaNormLine(p.japanese) : ''
+    if (k && seen.has(k) && classifyTrackPair(p) === 'BRIDGE') { dropped.push(p.japanese); return }
+    if (k) seen.add(k)
+    out.push(p)
+  })
+  return { pairs: out, dropped }
+}
+// ── the writer's extra style rules (system message; v818) ──
+function jaRules818Text(registerId) {
+  if (!jaRules818On()) return ''
+  const reg = canonicalJapaneseSpeechStyle(registerId)
+  return 'KEEP IT SIMPLE: one short idea per sentence; at most one longer grammar pattern (〜たら, a question inside a sentence, 〜から) per sentence, and only when it is the natural way to say it.\n' +
+    (reg !== 'polite' ? 'FRIENDS DO NOT SPEAK POLITELY: no ございます / お願いします / です・ます between the two friends (only to a waiter, shop staff or a stranger); say ありがとう, ごめん, お願い.\n' : '') +
+    (reg === 'casual' ? 'VERY CASUAL: let about one sentence in four carry a casual ending or slang word where it fits (〜じゃん, 〜っけ, めっちゃ, マジ, やばい, 〜よね); never forced.\n' : '')
+}
 const JA_RECALL_POLICY =
   'LANGUAGE: Japanese. Write ONE sentence a real person would say, for a learner doing productive recall.\n' +
   'CLOSED VOCABULARY: content words (nouns, verbs, adjectives, lexical adverbs, times, places) MUST come from ALLOWED CONTENT. ' +
@@ -67184,7 +67419,7 @@ function buildJapaneseGroupPrompt(target, slots, inv, vocab, registerId, o) {
     'Fields per recall: englishMeaning = what the sentence means; englishCue = an instruction a learner can act on without seeing the Japanese ' +
     '(never quote Japanese or romaji' + (cueClarityOn() ? '; ' + DAILY_CUE_CONTRACT.replace(/^prompt = /, '') : '') + '); reading = kana for the sentence as written; romaji = Hepburn, spaced by word, matching the reading; ' +
     'segments = every word in order with surface, lemma (dictionary form), reading, romaji, english, type ("content" or "grammar").\n' +
-    japaneseRegisterContract(registerId) + '\n' + jaNoQuestionRule() +
+    japaneseRegisterContract(registerId) + '\n' + jaNoQuestionRule() + jaRules818Text(registerId) +
     'REGISTER CHECK before you answer: every sentence must fit the register above (for example no plain form + です, and no です/ます where the register forbids them).'
   const failures = slots.filter(s => s.lastFailure)
   const user =

@@ -106,4 +106,7 @@ T('K1', 'a "correction" that only swaps in a lesson word the learner did not say
 const rp = c.talkPickCandidate({ thai: 'ซ้อมกับกระสอบทรายที่บ้านไหมครับ', more: [{ thai: 'ร้านไหนครับ' }] }, c.talkLexicon([{ thai: 'ซ้อม' }, { thai: 'กับ' }, { thai: 'กระสอบทราย' }, { thai: 'ที่บ้าน' }, { thai: 'ร้าน' }, { thai: 'ไหน' }]), [], [{ who: 'app', text: 'ซ้อมกับกระสอบทรายที่บ้านไหมครับ' }])
 T('K2', 'a question that closely repeats one of the last turns is not chosen when another passes', rp.line && rp.line.thai === 'ร้านไหนครับ')
 T('K3', 'one chat runs through every segment of the track, newest words first', /function addSegment\(s\)/.test(src) && /b\.intro\)\.localeCompare\(String\(a\.intro\)\)|String\(b\.intro\)\.localeCompare/.test(src) && /THEY ASKED YOU SOMETHING/.test(src))
+const sq = { scenes: [{ words: ['ก', 'ข'], intro: '' }], sceneIdx: 0, progress: { 'ก': { listened: true, spoken: false, tries: 0 }, 'ข': { listened: false, spoken: false, tries: 0 } } }
+const nt = c.talkNextTurn(sq)
+T('L1', 'a heard word gets its speaking turn right away, before the next word is introduced', nt.mode === 'speak' && nt.words[0] === 'ก' && /Try to answer using/.test(src) && /safe-area-inset-bottom/.test(src))
 process.exit(fail ? 1 : 0)

@@ -19753,6 +19753,9 @@ function talkNextTurn(st) {
     }
     const open = sc.words.filter(w => out(w) && (prog[w].tries || 0) < TALK.triesPerScene).sort((a, b) => (prog[a].tries || 0) - (prog[b].tries || 0))
     if (!open.length) { st.sceneIdx++; st.sceneChanged = true; continue }
+    // v815 (owner: 5 of 6 words heard but only 1 said): a heard word gets its speaking turn right away, before the next word is introduced
+    const heardNotSaid = open.filter(w => prog[w].listened && !prog[w].spoken)
+    if (heardNotSaid.length) return { mode: 'speak', words: heardNotSaid.slice(0, 1), scene: st.sceneIdx }
     const notHeard = open.filter(w => !prog[w].listened)
     if (notHeard.length) return { mode: 'listen', words: notHeard.slice(0, 1), scene: st.sceneIdx }   // one lesson word per turn (a test with two per turn looped and sounded robotic)   // v811: one lesson word per turn (two made odd lines)
     return { mode: 'speak', words: open.slice(0, 1), scene: st.sceneIdx }
@@ -19850,7 +19853,7 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
       : 'The learner has not spoken yet: greet them / open the scene naturally, as yourself.\n') +
     (turn.words.length > 1 ? 'LESSON WORDS FOR THIS TURN (use BOTH in one natural question if they fit together, e.g. "ใส่ผ้าพันมือก่อนซ้อมไหมครับ" → "ใส่ผ้าพันมือก่อนซ้อมครับ"; else just the first): ' : 'LESSON WORD FOR THIS TURN: ') + turn.words.map(wordsEn).join(', ') + (turn.mode === 'listen'
       ? ' (USE IT in a short question whose natural Thai answer REPEATS the word, e.g. "วันนี้ซ้อมไหมครับ" → "ซ้อมครับ", so one exchange covers it: they hear it and say it).'
-      : ' (they have heard it: ask something whose natural answer is THIS word, so THEY say it, e.g. "ซ้อมไหมครับ" so they answer "ซ้อมครับ"; do not say the word yourself).') +
+      : ' (they have heard it: ask something whose natural answer is THIS word, so THEY say it, e.g. "ซ้อมไหมครับ" so they answer "ซ้อมครับ"; do not say the word yourself. If the word is a question or a set phrase the learner would say in their own role (e.g. นานเท่าไหร่, ไม่ต้อง, ขอบพระคุณ), set up a situation where THEY would say it, e.g. tell them you are going somewhere so they ask how long; never ask it yourself and never ask what it means). The app also shows them which word to use.') +
     (turn.nudge ? ' Do this NOW, in this turn, after a short reaction (a few words) to what they said. No side topics: every turn brings in a lesson word. If they just answered without the word (e.g. only ใช่ครับ), ask once, naturally, for the fuller answer.' : ' Use it if it fits what they just said; otherwise keep the chat going.') +
     (st.sceneChanged ? ' This turn starts the new scene.' : '') + '\n' +
     (retry ? 'YOUR LAST TRY WAS REJECTED: ' + retry + '. Write a different turn that fixes this.\n' : '')
@@ -19952,10 +19955,12 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   phaseRef.current = phase; answerRef.current = answer
   useEffect(() => { talkLoadSaved(track).then(setSaved) }, [track])
   const listRef = useRef(null), boxRef = useRef(null)
-  const [boxTop, setBoxTop] = useState(70)
+  const [boxH, setBoxH] = useState(0)
   // v812b: only the chat list scrolls (to its newest line); the page itself never jumps to a bubble
   useEffect(() => { try { const el = listRef.current; if (el && !el.__up) el.scrollTop = el.scrollHeight
-    const b = boxRef.current; if (b) { const t = b.getBoundingClientRect().top + (window.scrollY || 0); if (t > 0 && Math.abs(t - boxTop) > 2) setBoxTop(t) } } catch (e) {} })
+    const b = boxRef.current; if (b) { const vv = window.visualViewport, vh = (vv && vv.height) || window.innerHeight, t = b.getBoundingClientRect().top
+      const h = Math.round(vh - Math.max(0, t) - 4); if (h > 200 && Math.abs(h - boxH) > 2) setBoxH(h) } } catch (e) {} })
+  useEffect(() => { const f = () => setBoxH(0); window.addEventListener('resize', f); try { window.visualViewport && window.visualViewport.addEventListener('resize', f) } catch (e) {}; return () => { window.removeEventListener('resize', f); try { window.visualViewport && window.visualViewport.removeEventListener('resize', f) } catch (e) {} } }, [])
   useEffect(() => () => { stopRef.current = true; hfRef.current = false; hfClear(); try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}; try { recRef.current && recRef.current.abort() } catch (e) {}; hfUnlock() }, [])
   const st = stRef.current
   const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
@@ -20230,7 +20235,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
 
   const turn = st && st.turn
   return (
-    <div ref={boxRef} className="fade-in" style={{ padding: '8px 12px', maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 8, height: 'calc(100dvh - ' + Math.round(boxTop) + 'px)', boxSizing: 'border-box', overflow: 'hidden' }}>
+    <div ref={boxRef} className="fade-in" style={{ padding: '8px 12px', maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 8, height: boxH ? boxH + 'px' : 'calc(100dvh - 120px)', boxSizing: 'border-box', overflow: 'hidden', paddingBottom: 'calc(14px + env(safe-area-inset-bottom, 0px))' }}>
       <div ref={listRef} onScroll={e => { const el = e.currentTarget; el.__up = el.scrollHeight - el.scrollTop - el.clientHeight > 80 }} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto' }}>
         {(st ? st.log : []).map((e, i) => e.who === 'note'
           ? <div key={i} style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center', fontStyle: 'italic' }}>{e.text}</div>
@@ -20242,6 +20247,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         {phase === 'thinking' && <div style={{ alignSelf: 'flex-start', display: 'flex', gap: 6, alignItems: 'center', color: 'var(--muted)', fontSize: 12 }}><Spinner size={14} /></div>}
         <div ref={bottomRef} />
       </div>
+      {turn && turn.mode === 'speak' && P[turn.words[0]] && !talkCovered(P[turn.words[0]]) && <div style={{ fontSize: 13, textAlign: 'center', color: 'var(--gold)', border: '1px dashed var(--gold-dim)', borderRadius: 10, padding: '4px 8px' }}>💬 Try to answer using: <b className="thai">{turn.words[0]}</b>{(() => { const f = words.focus.find(x => x.thai === turn.words[0]); return f && f.english ? ' (' + f.english + ')' : '' })()}</div>}
       {help && <div style={{ background: '#13203a', border: '1px solid #2d3a6b', borderRadius: 10, padding: 10, fontSize: 13, whiteSpace: 'pre-wrap' }}>{help}</div>}
       {error && <div style={{ color: '#ef4444', fontSize: 13 }}>{error}</div>}
       {phase === 'limit' && <button style={btn} onClick={() => { ctxRef.current.limitUsd += TALK.limitUsd; setError(''); setPhase('talking'); nextTurn(st.log.length && st.log[st.log.length - 1].who === 'you' ? st.log[st.log.length - 1].text : null) }}>Raise the limit by US${TALK.limitUsd.toFixed(2)} and carry on</button>}

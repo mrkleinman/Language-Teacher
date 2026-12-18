@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v816"/>
+<meta name="app-version" content="v817"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v816';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v816').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v817';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v817').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -18758,7 +18758,7 @@ async function downloadTrack(track) {
   // Selection accounting: the lesson total is the ORIGINAL selection, always.
   const _unres = keywords.filter(k => k.unresolved)
   lines.push('Selected targets: ' + ((track.selectedTargetIds && track.selectedTargetIds.length) || keywords.length) +
-    ' · in TARGET WORDS: ' + keywords.length + ' · unresolved at selection: ' + _unres.length +
+    ' · in TARGET WORDS: ' + keywords.length + (track.selectedTargetIds && keywords.length > track.selectedTargetIds.length ? ' (incl. ' + (keywords.length - track.selectedTargetIds.length) + ' greeting / parting)' : '') + ' · unresolved at selection: ' + _unres.length +
     (_unres.length ? ' (' + _unres.map(k => k.thai + ' — ' + k.unresolvedReason).join('; ') + ')' : ''))
   if (track.revisionTargets && track.revisionTargets.length && track.revisionTargets.length !== keywords.length)
     lines.push('⛔ SELECTION MISMATCH: revisionTargets ' + track.revisionTargets.length + ' vs TARGET WORDS ' + keywords.length +
@@ -29192,6 +29192,65 @@ function thaiCueTidy(cue, thai) {
   }
   return c
 }
+// v817 (owner review of the 15-17 Dec Thai tracks) — rules in code, no paid call. Off switch: localStorage tt-th-rules816=off.
+function thaiRules816On() { try { return localStorage.getItem('tt-th-rules816') !== 'off' } catch (e) { return true } }   // a function (hoisted): the lexicon builder may run before this line
+// the two characters' English names (cue language): the scene contract, else the scene's name entries, else the scene description
+function thaiCueNames(track) {
+  const sc = (track && track.sceneContract) || {}, scene = (track && track.scene) || {}
+  let ents = []; try { ents = thaiSceneNameEntries(track) || [] } catch (e) { ents = [] }
+  const nm = sp => { const c = (sc.characters || []).find(x => x && x.speaker === sp) || {}, e = ents.find(x => x && x.speaker === sp && x.en)
+    const n = String(c.name || (e && e.en) || _sceneEnglishName(sp === 'A' ? scene.characterA : scene.characterB) || '').trim()
+    return /^[A-Za-z][A-Za-z'-]+$/.test(n) ? n : '' }
+  return { A: nm('A'), B: nm('B') }
+}
+// A cue is spoken TO the other character. (1) an addressing verb followed by the speaker's OWN name ("Ask Nida …" on Nida's line) names
+// the listener instead; (2) a he / she for the listener takes the listener's gender — only when the line's English speaks to "you" and of no
+// third person (so the pronoun can only be the listener) and the cue starts as an instruction (Ask / Tell …). Live 15-17 Dec: "Ask her which
+// part of her ear hurts" on Nida's line to Somchai; "Ask Nida whether he was born here" on Nida's own line (CUE_SELF_ADDRESS).
+function thaiCueListenerFix(cue, speaker, english, names) {
+  let s = String(cue || '')
+  if (!s || (speaker !== 'A' && speaker !== 'B')) return s
+  const other = speaker === 'A' ? 'B' : 'A', me = (names || {})[speaker], you = (names || {})[other]
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (me && you && me.toLowerCase() !== you.toLowerCase())
+    s = s.replace(new RegExp('\\b(' + CUE_ADDRESS_VERBS + ')\\s+' + esc(me) + '\\b(?!\\s*\'s\\b)', 'gi'), (m, v) => v + ' ' + you)
+  const g = thaiSpeakerMapGender(other), en = String(english || '')
+  const named = (s.match(/\b[A-Z][a-z]{2,}\b/g) || []).filter(w => w !== you && w !== me && !CUE_NOT_A_NAME.test(w) && !/^(Ask|Tell|Say|Remind|Thank|Greet|Invite|Warn|Reassure|Answer|Reply|Offer|Suggest|Explain|Let|Check|Apologi[sz]e|Then|And|But|If|When|Whether|That|What|Where|Which|How|Why|Who|You|Your|I|It|Is|Are|Do|Does|Did|Can|Could|Would|Will|Thai|English|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/.test(w))
+  if (g && /\byou(r|rs|rself)?\b/i.test(en) && !/\b(he|she|him|her|his|hers|himself|herself)\b/i.test(en) && !named.length &&
+      /^\s*(tell|ask|remind|thank|greet|invite|warn|reassure|answer|reply to|say (?:to|sorry to|goodbye to|hello to)|apologi[sz]e to|offer|suggest to|explain to|check with|let)\b/i.test(s))
+    s = _cuePronounsFor(s, g === 'male' ? 'm' : 'f')
+  // the object right after the opening verb ("Ask him if …", "Tell her …") is the person spoken to, whatever the English says — unless the
+  // English speaks of a third person (then the cue may be about someone else)
+  else if (g && !/\b(he|she|him|her|his|hers|himself|herself)\b/i.test(en) && !named.length)
+    s = s.replace(/^(\s*(?:tell|ask|remind|thank|greet|invite|warn|reassure|answer)\s+)(him|her)\b/i, (m, v, w) => { const r = g === 'male' ? 'him' : 'her'; return v + (w[0] === w[0].toUpperCase() ? r[0].toUpperCase() + r.slice(1) : r) })
+  return s
+}
+function thaiFinalCueListenerPass(pairs, track) {
+  const names = thaiCueNames(track), fixed = []
+  const out = (pairs || []).map(p => {
+    if (!p || !p.prompt || classifyTrackPair(p) === 'FRAMING') return p
+    const np0 = thaiCueListenerFix(p.prompt, p.speaker, p.english, names)
+    if (np0 === p.prompt) return p
+    fixed.push({ before: p.prompt, after: np0 })
+    // the cue now matches the Thai it was judged with (the Thai already speaks to "you"): the verdict is carried, not re-bought
+    const np = { ...p, prompt: np0, _cueListenerFixed: { from: p.prompt, to: np0 } }
+    if (p._semVerdicts) np._semVerdicts = { cue: p._semVerdicts.cue ? { ...p._semVerdicts.cue, key: _semCacheKey('cue', np) } : null, nat: p._semVerdicts.nat ? { ...p._semVerdicts.nat, key: _semCacheKey('nat', np) } : null }
+    return np
+  })
+  return { pairs: out, fixed }
+}
+// the same sentence said again straight after itself ("นี่ครับ" three times in a row, 15 Dec) — only a bridge line goes; a target line
+// counts toward its 3 and is left to the duplicate gate
+function thaiNormLine(th) { return String(th || '').replace(/\s+/g, '').replace(/(ครับผม|ครับ|ค่ะ|คะ|นะ|จ้ะ|จ้า|ก็|เลย)/g, '') }
+function thaiDropRepeatedBridges(pairs) {
+  const dropped = [], out = []
+  ;(pairs || []).forEach(p => {
+    const prev = out[out.length - 1]
+    if (p && prev && p.thai && prev.thai && classifyTrackPair(p) === 'BRIDGE' && thaiNormLine(p.thai) && thaiNormLine(p.thai) === thaiNormLine(prev.thai)) { dropped.push(p.thai); return }
+    out.push(p)
+  })
+  return { pairs: out, dropped }
+}
 function thaiFinalCueTidyPass(pairs) {
   let fixed = 0
   const out = (pairs || []).map(p => {
@@ -29208,7 +29267,13 @@ function thaiFinalCueTidyPass(pairs) {
 function thaiFinalParticlePass(pairs) {
   let fixed = 0
   const out = (pairs || []).map(p => {
-    const fx = p && (p.speaker === 'A' || p.speaker === 'B') && classifyTrackPair(p) !== 'FRAMING' && /[\u0E00-\u0E7F]/.test(p.thai || '') ? thaiEnsureFinalParticle(p.thai, p.speaker, p.english) : null
+    let fx = p && (p.speaker === 'A' || p.speaker === 'B') && classifyTrackPair(p) !== 'FRAMING' && /[\u0E00-\u0E7F]/.test(p.thai || '') ? thaiEnsureFinalParticle(p.thai, p.speaker, p.english) : null
+    // v817 (owner review of the 15-17 Dec tracks: "ลองลงน้ำยาตรงคราบนี้ดูก่อนนะค่ะ") — the particle spelling rules ran only on the writer's
+    // own lines; a line written later (recovery, polish, a judge's correction) kept นะค่ะ. Now every B line gets them here, last.
+    if (fx && thaiRules816On() && p.speaker === 'B') {
+      fx = fx.replace(/\u0e19\u0e30\s*\u0e04\u0e48\u0e30(?=\s|$)/g, '\u0e19\u0e30\u0e04\u0e30')
+      const r = thaiNormalisePoliteParticle(fx, p.english, 'female'); if (r.changed) fx = r.thai
+    }
     if (!fx || fx === p.thai) return p
     fixed++
     const np = { ...p, thai: fx, text: fx, phonetic: '', words: [], _finalParticleAdded: true }
@@ -34632,7 +34697,7 @@ function thaiListeningBuildInFlight(id) { return _thaiListeningBuilds.get(id) ||
 // Export block: the lifecycle of this track's Listening build.
 function listeningBuildExportLines(track) {
   const b = listeningBuildStateOf(track)
-  const out = ['LISTENING BUILD', '-'.repeat(30), 'Status: ' + b.status + (b.status === 'NOT_STARTED_LEGACY' ? ' (track made before v644 — Listening is created on request)' : '')]
+  const out = ['LISTENING BUILD', '-'.repeat(30), 'Status: ' + b.status + (b.status === 'NOT_STARTED_LEGACY' ? (track && (track.pipelineVersion || track.trackContext) ? ' (not built yet — Listening is created on request)' : ' (track made before v644 — Listening is created on request)') : '')]
   if (b.status !== 'NOT_STARTED_LEGACY') {
     out.push('MAIN_TRACK_ID: ' + (b.mainTrackId || listeningTrackId(track)) + ' · LISTENING_TRACK_ID: ' + (b.listeningTrackId || '-') + ' · build ' + (b.buildVersion || '-') + ' · built ' + (b.builtAt || '-'))
     if (b.requiredTargetCount != null) out.push(listeningBuildLabel(b) || ('Required review targets: ' + b.requiredTargetCount))
@@ -34681,6 +34746,10 @@ function targetPlanFor(targets) {
 }
 function trackTargetsRequired(lang, kws, newIds, plan) {
   if (plan && plan.shortByDesign && plan.planned > 0) return plan.planned
+  // v817 (15 / 17 Dec Thai Dailies: "SELECTED_TARGETS=35 (required 34)" on tracks that held all 35 words, 105/105 lines) — the count below
+  // re-derives the review phrases from the words' flags, which can disagree with the selection; a track that still holds exactly the
+  // number it was planned with (30 + the phrases that rode on top) is judged against that plan
+  if (thaiRules816On() && plan && plan.planned > TRACK_CONTRACT.TARGETS && (kws || []).length === plan.planned) return plan.planned
   let n = TRACK_CONTRACT.TARGETS
   const nw = new Set(newIds || [])
   if (lang === 'th' && THAI_PHRASE_SPLIT.on) n += (kws || []).filter(k => k && THAI_PHRASE_IDS.has(k.wordId) && !k.isNew && !nw.has(k.wordId)).length
@@ -35134,7 +35203,8 @@ function validateThaiTargetPair(pair, target, ctx, stage) {
   if (p.pairType === 'framing' || p.pairType === 'bridge') fail('PROVENANCE', 'a ' + p.pairType + ' line is not a target pair')
   else if (tid != null && p.targetId != null && p.targetId !== tid) fail('PROVENANCE', 'typed for target ' + p.targetId)
   else d.PROVENANCE = 'PASS'
-  if (c.existing && c.existing.some(q => q && q !== p && q._pairKey !== p._pairKey && String(q.thai || '').replace(/\s+/g, '') === String(p.thai || '').replace(/\s+/g, ''))) fail('NOT_DUPLICATE', 'same sentence as another pair'); else d.NOT_DUPLICATE = 'PASS'   // v682: spacing-insensitive
+  if (c.existing && c.existing.some(q => q && q !== p && q._pairKey !== p._pairKey && String(q.thai || '').replace(/\s+/g, '') === String(p.thai || '').replace(/\s+/g, ''))) fail('NOT_DUPLICATE', 'same sentence as another pair')
+  else d.NOT_DUPLICATE = 'PASS'   // v682: spacing-insensitive
   const sc = c.track && tid != null ? planSceneOfTarget(c.track, tid) : null
   d.SCENE_COMPATIBLE = !sc || !p.sceneId || p.sceneId === sc.sceneId ? (sc ? 'PASS' : 'N/A') : (fail('SCENE_COMPATIBLE', 'line is in ' + p.sceneId + ', target belongs to ' + sc.sceneId), 'FAIL')
   THAI_PAIR_DIMENSIONS.forEach(k => { if (!d[k]) d[k] = 'N/A' })
@@ -35234,6 +35304,24 @@ async function enforceTrackPairQuota(track, adapter, ctx) {
   const c = ctx || {}, log = c.onLog || null
   const kws = adapter.keywordsOf(track)
   let pairs = (track.pairs || []).slice()
+  // v817 (owner review of the 15-17 Dec Thai tracks: 25 of 49 rejected target lines were "UNVERIFIED … never judged") — a line whose ONLY
+  // problem is a missing verdict was thrown out and paid for again (a rewrite + its checks). It is judged first, once, in one batch; what
+  // passes stays, what fails or is still unjudged is removed exactly as before (fail closed).
+  if (adapter.lang === 'th' && thaiRules816On() && !c.noUnverifiedRejudge) {
+    try {
+      const pre = trackQuotaReport(pairs, kws, adapter, c), only = new Set()
+      pre.rows.forEach(r => r.invalid.forEach(x => { if ((x.reasons || []).length && x.reasons.every(rr => /UNVERIFIED/.test(String(rr)))) only.add(x.pairId) }))
+      const cands = pairs.filter(p => p && only.has(p.pairId))
+      if (cands.length && !(adapter.lang === 'th' && thServerLeft('finalAt') <= 0)) {
+        const sem = await finalPairSemanticAudit(cands, c.apiKey, c.model, log, { label: 'unverified-rejudge', failClosed: true })
+        const key = p => (p.thai || '') + '\u0001' + (p.targetId != null ? p.targetId : '')
+        const back = new Map((sem.pairs || []).filter(Boolean).map(p => [key(p), p]))
+        let kept = 0
+        pairs = pairs.map(p => { if (!(p && only.has(p.pairId))) return p; const np = back.get(key(p)); if (np) { kept++; return { ...np, pairId: p.pairId } } return p })
+        log && log('  ⚖️ UNVERIFIED_REJUDGE ' + cands.length + ' target line(s) had no verdict — judged once before removal: ' + kept + ' kept, ' + (cands.length - kept) + ' removed')
+      }
+    } catch (e) { if (e && (e.cancelled || e.fatalProvider)) throw e }
+  }
   const before = trackQuotaReport(pairs, kws, adapter, c)
   // 1. rejected-pair removal (a rejected sentence never stays in FINAL_TRACK)
   const removed = []
@@ -36419,6 +36507,10 @@ async function finaliseMainTrack(track, adapter, ctx) {
     if (fp.fixed) log && log('  🔧 LOCAL_REPAIR final particle (no paid call): ' + fp.fixed + ' line(s) now end with ครับ / ค่ะ / คะ') }
   if (dailyV693On() && adapter.lang === 'th') { const ct = thaiFinalCueTidyPass(t.pairs); t = { ...t, pairs: ct.pairs }
     if (ct.fixed) log && log('  🔧 LOCAL_REPAIR cue wording (no paid call): ' + ct.fixed + ' cue(s) tidied (a name repeated in brackets, or "Say goodbye" over a line with no goodbye)') }
+  if (dailyV693On() && adapter.lang === 'th' && thaiRules816On()) { const cl = thaiFinalCueListenerPass(t.pairs, t); t = { ...t, pairs: cl.pairs }
+    if (cl.fixed.length) log && log('  🔧 LOCAL_REPAIR cue listener (no paid call): ' + cl.fixed.length + ' cue(s) now name / refer to the person spoken to: ' + cl.fixed.slice(0, 4).map(x => '"' + x.before.slice(0, 50) + '" → "' + x.after.slice(0, 50) + '"').join(' | ')) }
+  if (dailyV693On() && adapter.lang === 'th' && thaiRules816On()) { const rb = thaiDropRepeatedBridges(t.pairs); t = { ...t, pairs: rb.pairs }
+    if (rb.dropped.length) log && log('  🔧 LOCAL_REPAIR repeated line (no paid call): ' + rb.dropped.length + ' bridge line(s) that only repeated the line before were removed: ' + rb.dropped.slice(0, 4).join(' | ')) }
 
   // v655 §22 — the learner text is FROZEN here (after quota recovery and coherence repair); pronunciation is
   // built from this exact text, and any later text change is detected as STALE and rebuilt before the audit
@@ -36532,7 +36624,7 @@ async function finaliseMainTrack(track, adapter, ctx) {
   if (inv.RESPONSE_CONTEXT_UNRESOLVED) reasons.push('RESPONSE_CONTEXT_UNRESOLVED=' + inv.RESPONSE_CONTEXT_UNRESOLVED + ' (' + inv.RESPONSE_CONTEXT_DETAIL + ')')
   if (inv.CUE_SELF_ADDRESS) reasons.push('CUE_SELF_ADDRESS=' + inv.CUE_SELF_ADDRESS + ' (' + inv.CUE_SELF_ADDRESS_DETAIL + ')')
   if (inv.CUE_ADDRESSEE) reasons.push('CUE_ADDRESSEE=' + inv.CUE_ADDRESSEE + ' (' + inv.CUE_ADDRESSEE_DETAIL + ')')
-  if (inv.TARGET_LINES_EXACT === false) reasons.push('TARGET_LINES_EXACT=false (' + inv.TARGET_LINES_DETAIL + '; required exactly 3 per target, 90 in all)')
+  if (inv.TARGET_LINES_EXACT === false) reasons.push('TARGET_LINES_EXACT=false (' + inv.TARGET_LINES_DETAIL + '; required exactly 3 per target, ' + _reqT * TRACK_CONTRACT.PAIRS_PER_TARGET + ' in all)')
   if (!inv.TARGET_PRESENCE_PASS) reasons.push('TARGET_PRESENCE_PASS=false')
   if (inv.SEMANTIC_QC !== 'COMPLETE') reasons.push('SEMANTIC_QC=' + inv.SEMANTIC_QC)
   if (inv.NATURALNESS_QC !== 'COMPLETE') reasons.push('NATURALNESS_QC=' + inv.NATURALNESS_QC)

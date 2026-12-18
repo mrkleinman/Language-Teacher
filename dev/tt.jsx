@@ -19764,7 +19764,7 @@ function talkNextTurn(st) {
 }
 // a judged answer → the checklist. Spoken only when the word is really in what the learner said (the model cannot invent it).
 // a "correction" that is just a lesson word the learner did not say is usually the microphone, not a mistake
-function talkMicSuspect(prog, answer, better) { return Object.keys(prog || {}).some(w => talkSaid(better, w) && !talkSaid(answer, w)) }
+function talkMicSuspect(prog, answer, better, line) { return Object.keys(prog || {}).some(w => (talkSaid(better, w) && !talkSaid(answer, w)) || (line && talkSaid(answer, w) && talkSaid(line, w))) }   // also: the learner only echoed the app's own lesson word
 function talkApplyVerdict(st, turn, verdict, answer) {
   const prog = st.progress, v = verdict || {}
   if (turn && !turn.free) turn.words.forEach(w => { if (prog[w]) prog[w].tries = (prog[w].tries || 0) + 1 })
@@ -19777,7 +19777,7 @@ function talkApplyVerdict(st, turn, verdict, answer) {
   // v812b (17 Dec report: ข่าว was said but not credited because the judge did not list it): a lesson word that really is in the learner's text counts as said
   // unless the answer was judged unacceptable (the text is the proof, not the model's list); saying it also shows they know it
   if (turn && verdict && v.acceptable !== false) Object.keys(prog).forEach(w => { if (talkSaid(answer, w)) { prog[w].spoken = true; prog[w].listened = true } })
-  if (v.corrected_thai && String(v.corrected_thai).trim() && !v.acceptable && !talkMicSuspect(prog, answer, v.corrected_thai)) st.mistakes.push({ said: answer, better: String(v.corrected_thai).trim(), why: String(v.reason_en || '').slice(0, 200) })
+  if (v.corrected_thai && String(v.corrected_thai).trim() && !v.acceptable && !talkMicSuspect(prog, answer, v.corrected_thai, turn && turn.line)) st.mistakes.push({ said: answer, better: String(v.corrected_thai).trim(), why: String(v.reason_en || '').slice(0, 200) })
 }
 // the lesson's technical log: what the code saw (rejected lines, slow turns, failed requests, voice fallbacks, mic errors)
 // and what the learner reported with 🐞. The report summarises it (one request, T_talk_issues) and lists it raw.
@@ -19842,7 +19842,7 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
     'THEN write your next turn: SHORT, about 8 words, never more than ' + (TALK.maxWords - 2) + ' words in all: 1. REACT to what they said, in a few words: if they asked you something, ANSWER it as yourself (they may lead the conversation); if they told you something, respond to THAT. Never ignore it. ' +
     '2. Then add something of your own (a short story, an opinion, a joke) OR ask something. A question is welcome but NOT needed every time (at most one). Vary how your turns start; do not repeat the shape of your last turn. Most turns (at least half) have NO interjection at all: react by picking up what they said (e.g. echo it back as a question, like ตอนเย็นเหรอครับ) in 2 to 4 words; the speech recognition may have written a wrong word, so echo only words from the approved list and never a word that is not on it. Never use the same opening reaction as in your last 4 turns, at most one interjection per line, and never repeat or rephrase an earlier question: each turn moves to a small new topic built on their answer. It is a chat between friends, not a lesson. ' +
     'Keep "english" short and leave "romanization" short too.\n' +
-    'Write 4 DIFFERENT next turns (4 to 8 words each, using only approved words; the last one the simplest, with the most basic words). Every turn must make sense on its own: if the lesson word does not fit naturally (e.g. ลง, แทน), use it inside a natural everyday phrase or leave it out of that turn. If the learner asked or told you something, every turn answers or reacts to it first. ' +
+    'Write 4 DIFFERENT next turns (4 to 8 words each, using only approved words; the last one the simplest, with the most basic words). Every turn must make sense on its own and be something a person would really say: if the lesson word does not fit naturally (e.g. ลง, แทน, or a noun like มีด in a food question), leave it out of that turn rather than writing a nonsense sentence. If the learner asked or told you something, every turn answers or reacts to it first. ' +
     'Return JSON only: {"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"","free":false,"thai":"...","english":"...","romanization":"...","more":[{"thai":"...","english":"..."},{"thai":"...","english":"..."},{"thai":"...","english":"..."}]} (leave the judging fields out when the learner has not spoken yet).'
   return fixed + PROMPT_CACHE_MARK +
     'SCENE: ' + sc.intro + '\n' +
@@ -19955,6 +19955,8 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   phaseRef.current = phase; answerRef.current = answer
   useEffect(() => { talkLoadSaved(track).then(setSaved) }, [track])
   const listRef = useRef(null), boxRef = useRef(null)
+  // v816: changing app or screen never loses the chat: it is saved when the page is hidden
+  useEffect(() => { const f = () => { try { if (document.hidden && stRef.current && stRef.current.log && stRef.current.log.length) talkSave(track, stRef.current) } catch (e) {} }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f) }, [track])
   const [boxH, setBoxH] = useState(0)
   // v812b: only the chat list scrolls (to its newest line); the page itself never jumps to a bubble
   useEffect(() => { try { const el = listRef.current; if (el && !el.__up) el.scrollTop = el.scrollHeight
@@ -20027,7 +20029,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
           talkEvent(s, 'failed', String(e && e.message || e).slice(0, 200))
           setError('The AI request failed: ' + String(e && e.message || e).slice(0, 140)); setPhase('talking'); hfAfterError(answerText); return }
         if (last && !verdictDone && out) { talkApplyVerdict(s, prevTurn, out, answerText); verdictDone = true
-          if (out.corrected_thai && !out.acceptable && !talkMicSuspect(s.progress, answerText, out.corrected_thai)) s.log.push({ who: 'note', text: 'Better: ' + out.corrected_thai + (out.reason_en ? ' — ' + out.reason_en : '') })
+          if (out.corrected_thai && !out.acceptable && !talkMicSuspect(s.progress, answerText, out.corrected_thai, prevTurn && prevTurn.line)) s.log.push({ who: 'note', text: 'Better: ' + out.corrected_thai + (out.reason_en ? ' — ' + out.reason_en : '') })
           let again = talkNextTurn(s); if (!again && addSegment(s)) { again = talkNextTurn(s); Object.assign(turn, again, { nudge: true }); s.log.push({ who: 'note', text: s.scenes[again.scene].intro }); s.sceneChanged = false }
           if (!again) { await talkSave(track, s); await finish(true); return }
           /* v811: the line is checked against the words it was asked to use (switching the goal here rejected 5 of 6 first tries) */ }
@@ -20139,10 +20141,26 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     try { r.start(); setListening(true) } catch (e) {}
   }
   function hfRestart() { answerRef.current = hf.current.base.trim(); hfListen() }   // a new recogniser that keeps the words heard so far
+  // v816 (owner: the mic picked up the voice on 🔁): the microphone is switched off while the repeat plays, and back on after (hands-free)
+  async function repeatBtn() {
+    const t = stRef.current && stRef.current.turn; if (!t) return
+    stopRef.current = false
+    if (hfRef.current) return hfRepeat()
+    { const old = recRef.current; recRef.current = null; try { old && old.abort() } catch (e) {} }
+    setListening(false)
+    await talkSpeak(t.line, ctxRef.current.male, talkRepeatRate(), stopRef)
+  }
+  // v816 (owner): ⏸ saves the chat (words covered, segment, the conversation so far) and leaves; ▶ Resume on the track picks it up again
+  async function pauseChat() {
+    stopRef.current = true; hfRef.current = false; hfClear(); try { recRef.current && recRef.current.abort() } catch (e) {}; setListening(false); hfUnlock()
+    try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}
+    try { if (stRef.current) { stRef.current.done = false; await talkSave(track, stRef.current) } } catch (e) {}
+    onBack && onBack()
+  }
   async function hfRepeat() {
     const t = stRef.current && stRef.current.turn; if (!t) return
-    hfClear(); try { recRef.current && recRef.current.abort() } catch (e) {}
-    setAnswer(''); answerRef.current = ''
+    hfClear(); const old = recRef.current; recRef.current = null; try { old && old.abort() } catch (e) {}   // v816: detach it so its onend cannot restart the mic while the voice plays
+    setAnswer(''); answerRef.current = ''; setListening(false)
     await talkSpeak(t.line, ctxRef.current.male, talkRepeatRate(), stopRef); hfListen()
   }
   async function hfDone(text) {
@@ -20256,6 +20274,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         <div style={{ fontSize: 12, color: 'var(--muted)' }}>{st && st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)] ? st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)].title + ' · ' : ''}<b style={{ color: 'var(--gold)' }}>{st && st.segTotal > 1 ? 'Segment ' + Math.min(st.segNo || 1, st.segTotal) + '/' + st.segTotal + ' · ' : ''}{covered}/{shown.length}</b> covered</div>
         <div style={{ display: 'flex', gap: 6 }}>
           {SR && <button style={{ ...btn, padding: '6px 10px', borderColor: handsFree ? '#10b981' : 'var(--border)', color: handsFree ? '#10b981' : 'var(--text)' }} onClick={toggleHandsFree} title="Hands-free: listens and answers when you pause">🚗 {handsFree ? 'On' : 'Off'}</button>}
+          <button style={{ ...btn, padding: '6px 10px' }} onClick={pauseChat} title="Save this chat and leave; resume it later">⏸ Pause</button>
           <button style={{ ...btn, padding: '6px 10px', color: '#ef4444' }} onClick={() => finish(false)}>⏹ Stop</button>
         </div>
       </div>
@@ -20265,7 +20284,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         {shown.filter(f => !st || !st.segWords || st.segWords.includes(f.thai)).map(f => { const p = P[f.thai] || {}; return <span key={f.thai} title={f.english} style={{ fontSize: 12, padding: '2px 7px', borderRadius: 10, border: '1px solid ' + (talkCovered(p) ? '#10b981' : p.listened || p.spoken ? 'var(--gold-dim)' : 'var(--border)'), color: talkCovered(p) ? '#10b981' : 'var(--text-2)' }}>{f.thai} {p.listened ? '👂' : ''}{p.spoken ? '🗣' : ''}</span> })}
       </div>
       <div style={{ display: 'flex', gap: 6 }}>
-        <button style={btn} disabled={!turn} onClick={() => { stopRef.current = false; talkSpeak(turn.line, ctxRef.current.male, talkRepeatRate(), stopRef) }} title="Repeat, slower">🔁</button>
+        <button style={btn} disabled={!turn} onClick={repeatBtn} title="Repeat, slower">🔁</button>
         <button style={btn} disabled={!turn} onClick={() => setShowEn(v => !v)} title="Show romanization and English">Aa</button>
         <button style={btn} disabled={!turn} onClick={askHelp} title="Help in English">❓</button>
         <button style={btn} disabled={!st} onClick={() => { const t = answer.trim(); if (!t) { setError('Type what went wrong in the answer box, then press 🐞.'); return } talkEvent(stRef.current, 'learner_report', t); stRef.current.log.push({ who: 'note', text: '🐞 noted: ' + t }); setAnswer(''); setError(''); rerender() }} title="Report a problem: type it in the box, then press this">🐞</button>

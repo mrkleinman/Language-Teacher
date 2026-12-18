@@ -109,4 +109,6 @@ T('K3', 'one chat runs through every segment of the track, newest words first', 
 const sq = { scenes: [{ words: ['ก', 'ข'], intro: '' }], sceneIdx: 0, progress: { 'ก': { listened: true, spoken: false, tries: 0 }, 'ข': { listened: false, spoken: false, tries: 0 } } }
 const nt = c.talkNextTurn(sq)
 T('L1', 'a heard word gets its speaking turn right away, before the next word is introduced', nt.mode === 'speak' && nt.words[0] === 'ก' && /Try to answer using/.test(src) && /safe-area-inset-bottom/.test(src))
+T('M1', '🔁 switches the microphone off while the voice repeats; ⏸ Pause saves the chat and leaves', /async function repeatBtn\(\)/.test(src) && /onClick=\{repeatBtn\}/.test(src) && /async function pauseChat\(\)/.test(src) && /onClick=\{pauseChat\}/.test(src) && /log: \(st\.log \|\| \[\]\)\.slice\(-40\)/.test(src))
+T('M2', 'the chat is saved when the page is hidden', /addEventListener\('visibilitychange'/.test(src) && c.talkMicSuspect({ 'มีด': {} }, 'ผมกินมีด', 'ผมกินส้มตำ', 'ไปกินมีดไหม'))
 process.exit(fail ? 1 : 0)

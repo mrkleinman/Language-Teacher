@@ -39,6 +39,9 @@ export function loadEngine(log, opts) {
     setTimeout: (f, ms, ...a) => { const t = setTimeout(f, ms, ...a); if (t.unref) t.unref(); return t; }, clearTimeout,
     setInterval: (f, ms, ...a) => { const t = setInterval(f, ms, ...a); if (t.unref) t.unref(); timers.add(t); return t; }, clearInterval,
     queueMicrotask, structuredClone, fetch: stoppable, Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal, Blob,
+    // 18 Dec: the app unpacks its built-in data (Thai / Mandarin / Cantonese gap-fill modules) with DecompressionStream; without these
+    // the server wrote every Thai word with a paid request ("THAI_MODULES unavailable (no DecompressionStream)")
+    DecompressionStream, CompressionStream, ReadableStream, WritableStream, TransformStream,
     atob, btoa, Promise, JSON, Math, Date, crypto: webcrypto, performance: { now: () => Date.now() },
     localStorage: memStore(), sessionStorage: memStore(),
     navigator: { userAgent: "language-teacher-server", onLine: true, language: "en" },

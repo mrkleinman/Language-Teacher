@@ -399,9 +399,12 @@ const introduce = (w, extra = {}) => Object.assign(w, { status: 'learning', intr
     for (const lang of ['ja', 'zh']) {
       const v = found[lang].view
       found[lang].empty = /Topics coming soon\./.test(v) && !/[฀-๿]/.test(v) && !/Wedding Speech/.test(v)
+      found[lang].clean = !/[฀-๿]/.test(v) && !/Wedding Speech/.test(v)
     }
-    T(30, 'Japanese and Mandarin show the proper empty state "Topics coming soon." — no Thai vocabulary, no dummy topics',
-      found.ja.empty && found.zh.empty && (c.ev('LANGUAGE_TOPICS').ja || []).length === 0 && (c.ev('LANGUAGE_TOPICS').zh || []).length === 0)
+    // v818: Japanese now has its own topics (Karate, Dojo Kun); Mandarin keeps the empty state
+    T(30, 'Mandarin shows the proper empty state "Topics coming soon."; Japanese shows its own topics (Karate, Dojo Kun) — no Thai vocabulary in either',
+      found.zh.empty && found.ja.clean && /Karate/.test(found.ja.view) && /Dojo Kun/.test(found.ja.view) &&
+      (c.ev('LANGUAGE_TOPICS').ja || []).map(t => t.id).join() === 'karate,dojo-kun' && (c.ev('LANGUAGE_TOPICS').zh || []).length === 0)
     for (const l of ['th', 'ja', 'zh']) await TR.act(async () => { found[l].r.unmount() })
   }
   {

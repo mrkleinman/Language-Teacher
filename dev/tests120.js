@@ -221,7 +221,8 @@ async function thaiGenerator(o) {
     }
     // this is a Thai word: the other three languages' banks are exactly what v780 had
     const bankNow = {}
-    for (const l of ['ja', 'zh', 'yue']) { const V = ctxOf(l)[INIT[l]](); bankNow[l] = { n: V.length, hash: sha(JSON.stringify(V.map(w => [w.id, w.english, w.japanese || w.chinese || '']))), altogether: V.filter(w => /altogether/i.test(w.english || '')).length } }
+    // v818: the Japanese topic-only words (Karate / Dojo Kun, ids 7001+) are left out, and 型 is compared with its v780 gloss (it gained the karate sense "kata"; senseBefore keeps the old one)
+    for (const l of ['ja', 'zh', 'yue']) { const RAWJ = l === 'ja' ? ctxOf(l).ev('RAW_JAPANESE_VOCAB') : []; const V = ctxOf(l)[INIT[l]]().filter(w => !w.topicOnly).map(w => { const d = RAWJ.find(x => x.id === w.id && x.senseBefore); return d ? { ...w, ...d.senseBefore } : w }); bankNow[l] = { n: V.length, hash: sha(JSON.stringify(V.map(w => [w.id, w.english, w.japanese || w.chinese || '']))), altogether: V.filter(w => /altogether/i.test(w.english || '')).length } }
     T('A10', 'the Japanese, Mandarin and Cantonese word banks are untouched: the same size, the same ids and glosses (hash), and no new "altogether"', same(bankNow, REF.banks), { bankNow, ref: REF.banks })
   }
 

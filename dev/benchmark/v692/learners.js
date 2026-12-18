@@ -30,7 +30,8 @@ function learner(c, lang, o = {}) {
   // 12 Nov: the new Mandarin bank holds phrases (ids 9001-9023) that carry curriculumIndex 0, which "<= 63" also matched: they were silently learned and joined the
   // inventory of this replay. The replay is the owner's 13 Oct run under the 13 Oct syllabus (curriculum 1-63 words only), so curriculumIndex must be a real position (>= 1).
   if (lang === 'zh') vocab.forEach(w => { if (w.curriculumIndex >= 1 && w.curriculumIndex <= 63 && ![59, 60, 61].includes(w.id)) learn(w) })
-  if (lang === 'ja') vocab.forEach(w => { if (w.curriculumIndex <= 106) learn(w) })
+  // 18 Dec (v818): the Japanese topic-only words (Karate / Dojo Kun) also carry curriculumIndex 0 — they were not in the 13 Oct bank and stay unlearned here
+  if (lang === 'ja') vocab.forEach(w => { if (w.curriculumIndex <= 106 && !w.topicOnly) learn(w) })
   if (lang === 'th') {
     vocab.forEach(w => { if (due.has(w.id)) learn(w) })
     let n = vocab.filter(w => w.status === 'known' || w.status === 'learning').length

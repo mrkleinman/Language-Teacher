@@ -31,7 +31,8 @@ const JAG = { 'です': ['です', 'desu', 'is'], 'か': ['か', 'ka', '?'], '�
 
 function setup(lang) {
   const c = load(process.env.TT_FILE || 'tt.compiled.js')
-  const vocab = lang === 'th' ? c.initVocab() : lang === 'ja' ? c.initJapaneseVocab() : c.initMandarinVocab()
+  // v818: the Japanese topic-only words (Karate / Dojo Kun, ids 7001+) are left out: this fixture is "a learner taught every word of the bank" as it was before topics, and the suites built on it pin that learner
+  const vocab = lang === 'th' ? c.initVocab() : lang === 'ja' ? c.initJapaneseVocab().filter(w => !w.topicOnly) : c.initMandarinVocab()
   vocab.forEach(w => { if (lang !== 'th' || w.status !== 'locked') { w.status = w.status === 'locked' ? 'learning' : (w.status === 'new' ? 'learning' : w.status); w.lastSeen = '2026-09-20'; w.introducedAt = '2026-09-01'; w.repCount = 3 } })
   const pick = lang === 'th' ? TH_IDS.map(id => vocab.find(w => w.id === id))
     // v745: the Japanese bank list is now in curriculum order (row order of the new word list), no longer in id order (the 200 saved ids are kept but their

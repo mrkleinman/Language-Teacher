@@ -61,9 +61,9 @@ const pyOk = (() => { const r = py(['-c', 'import pythainlp']); return r.status 
   const created = new Set(((TOP || {}).seed || {}).created.map(x => x.id)), reused = ((TOP || {}).seed || {}).reused || []
 
   // ══ A  the registry ══
-  T('A1', 'Muay Thai is registered for Thai next to Wedding Speech (in that order), available, with an icon, a description and a scene hint; Japanese, Mandarin and Cantonese have no topics',
+  T('A1', 'Muay Thai is registered for Thai next to Wedding Speech (in that order), available, with an icon, a description and a scene hint; Mandarin and Cantonese have no topics (Japanese has its own since v818: Karate, Dojo Kun — tests149)',
     !!TOP && same(c.topicsFor('th').map(t => t.id), ['wedding-speech', 'muay-thai']) && TOP.title === 'Muay Thai' && TOP.available === true && !!TOP.icon && TOP.description.length > 40 && TOP.sceneHint.length > 20 &&
-    c.ev('LANGUAGE_TOPICS').ja.length === 0 && c.ev('LANGUAGE_TOPICS').zh.length === 0 && c.ev('LANGUAGE_TOPICS').yue.length === 0, c.topicsFor('th').map(t => t.id))
+    c.ev('LANGUAGE_TOPICS').ja.map(t => t.id).join() === 'karate,dojo-kun' && c.ev('LANGUAGE_TOPICS').zh.length === 0 && c.ev('LANGUAGE_TOPICS').yue.length === 0, c.topicsFor('th').map(t => t.id))
 
   // ══ B  the 60 words ══
   T('B1', '60 topic entries, 60 distinct ids, every one resolves to a canonical record whose Thai is the owner\'s word at the owner\'s position',

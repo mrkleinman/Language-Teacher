@@ -42,7 +42,7 @@ const firstReading = w => String(w.reading).split(/\s*[\/／|]\s*/)[0]
 
 async function ctxOf() {
   const c = quiet(load(FILE, { React, realBelt: true }))
-  c.__V = c.initJapaneseVocab(); c.__L = learnedOf(c.__V)
+  c.__V = c.initJapaneseVocab().filter(w => !w.topicOnly); c.__L = learnedOf(c.__V)      // v818: the Karate / Dojo Kun topic-only words are new and outside the v783 reference
   c.__ctx = c.gen2Context({ lang: 'ja', vocab: c.__L, apiKey: 'x' })
   c.__inv = c.gen2Inventory(c.__ctx, [c.__L[0]])
   return c
@@ -77,7 +77,7 @@ async function modulePath(c, o) {
 
 ;(async () => {
   const c = await ctxOf()
-  const RAW = c.ev('RAW_JAPANESE_VOCAB')
+  const RAW = c.ev('RAW_JAPANESE_VOCAB').filter(w => !w.topicOnly)      // v818: the topic-only words added for Karate / Dojo Kun are not in the v783 reference
 
   // ── the v783 reference: recorded from the unchanged build with TT_PROBE=1 ───────────────────────────────────────────────────────────────────────────────────────────────────────
   if (process.env.TT_PROBE) {

@@ -62,7 +62,7 @@ function survival(tag, lang, legacy, mergeFn, textKey) {
   const fresh = merged.filter(w => !byId.has(-1) && !snap.some(s => s.id === w.id))
   T(tag + '7', 'the new words arrive untouched: status new, no history, not queued', fresh.length > 2800 && fresh.every(w => w.status === 'new' && !w.lastSeen && !w.dueDate && !w.queuedNext && (w.repCount || 0) === 0), fresh.length)
   const noRun = c.ev(mergeFn)([])
-  T(tag + '8', 'a first-time learner (nothing saved) gets the full bank: ' + noRun.length + ' entries', noRun.length === (lang === 'ja' ? 3085 : 3271))   // 15 Nov: Mandarin 3,248 words + 23 phrases
+  T(tag + '8', 'a first-time learner (nothing saved) gets the full bank: ' + noRun.length + ' entries', noRun.length === (lang === 'ja' ? 3085 + 55 : 3271))   // 15 Nov: Mandarin 3,248 words + 23 phrases · 18 Dec (v818): Japanese + 55 topic-only words (Karate 20, Dojo Kun 35)
   return { saved, snap, merged, byId }
 }
 const J = survival('A', 'ja', legacyJa, 'mergeJapaneseVocab', 'japanese')
@@ -99,7 +99,8 @@ T('A12', 'Mandarin saved ids 1–100 unchanged: same id, same word, and the same
 // ── the bank itself ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 {
   const jb = c.ev('initJapaneseVocab()'), zb = c.ev('initMandarinVocab()')
-  const jw = jb.filter(w => w.entryType !== 'phrase' && w.entryType !== 'spare'), zw = zb.filter(w => w.entryType !== 'phrase')
+  const jw = jb.filter(w => w.entryType !== 'phrase' && w.entryType !== 'spare' && !w.topicOnly), zw = zb.filter(w => w.entryType !== 'phrase')      // v818: the 55 Karate / Dojo Kun topic-only words are not syllabus words
+  T('A17b', 'v818: Japanese also holds 55 topic-only words (Karate 20, Dojo Kun 35), unranked', jb.filter(w => w.topicOnly && w.curriculumIndex === 0).length === 55)
   T('A17', 'Japanese: 3,050 syllabus words, 18 phrases, 17 spare words; Mandarin: 3,248 words (3,000 − 20 Taiwan duplicates + 268 added), 23 phrases', jw.length === 3050 && jb.filter(w => w.entryType === 'phrase').length === 18 && jb.filter(w => w.entryType === 'spare').length === 17 && zw.length === 3248 && zb.filter(w => w.entryType === 'phrase').length === 23)
   const belts = lst => { const o = {}; lst.forEach(w => { o[w.belt] = (o[w.belt] || 0) + 1 }); return o }
   const want = { 'White': 100, 'Orange': 100, 'Orange + Stripe': 200, 'Blue': 200, 'Blue + Stripe': 200, 'Yellow': 200, 'Yellow + Stripe': 200, 'Green': 325, 'Green + Stripe': 325, 'Brown': 325, 'Brown + Stripe': 325 }

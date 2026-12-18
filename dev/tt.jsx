@@ -19799,6 +19799,15 @@ function talkFallbackLine(track, lex, log, male) {
 // the mic often swaps a tone mark (ซ้อม heard as ซ่อม): same word apart from tone marks
 function talkNoTone(t) { return String(t || '').replace(/[\u0E48-\u0E4B]/g, '') }
 function talkSaidLoose(text, word) { const flat = talkNoTone(String(text || '').replace(TALK_PUNCT_RX, '')); return talkForms(word).some(f => flat.includes(talkNoTone(f))) }
+// sound-alike: the same consonant skeleton within one slip (ไม่เชิง heard as ไม่ชื่น / ไม่ถึง), only used for the word the app just asked for
+function talkSkeleton(t) { return String(t || '').replace(TALK_PUNCT_RX, '').replace(/[\u0E30-\u0E3A\u0E40-\u0E46\u0E47-\u0E4E]/g, '') }
+function talkEdit(a, b) { const d = []; for (let i = 0; i <= a.length; i++) { d[i] = [i]; for (let j = 1; j <= b.length; j++) d[i][j] = i === 0 ? j : Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) } return d[a.length][b.length] }
+function talkSaidSound(text, word) {
+  const ans = talkSkeleton(text)
+  return talkForms(word).some(f => { const k = talkSkeleton(f); if (k.length < 3) return false
+    for (let L = k.length - 1; L <= k.length + 1; L++) for (let i = 0; i + L <= ans.length; i++) { const w = ans.slice(i, i + L); if (w[0] === k[0] && talkEdit(w, k) <= 1) return true }
+    return false })
+}
 function talkSaid(text, word) { const flat = String(text || '').replace(TALK_PUNCT_RX, ''); return talkForms(word).some(f => flat.includes(f)) }
 // lesson words from a track + the learner's words: focus (the track's targets the learner has met, overdue first), held back
 // ('new' words), approved (every non-new usable word: what the app's line may use)
@@ -19875,7 +19884,7 @@ function talkApplyVerdict(st, turn, verdict, answer) {
   if (turn && v.understood) Object.keys(prog).forEach(w => { if (talkSaid(turn.line, w)) prog[w].listened = true })
   const fact = String(v.learner_fact || '').trim(); if (fact && fact.length < 160) { st.facts = st.facts || []; if (!st.facts.includes(fact)) st.facts.push(fact); if (st.facts.length > 12) st.facts.shift() }
   const used = (Array.isArray(v.used_correctly) ? v.used_correctly : []).map(w => String(w).trim())
-  Object.keys(prog).forEach(w => { const asked = !!(turn && turn.words && turn.words.includes(w)), near = asked && v.acceptable !== false && !talkSaid(answer, w) && talkSaidLoose(answer, w)
+  Object.keys(prog).forEach(w => { const asked = !!(turn && turn.words && turn.words.includes(w)), near = asked && v.acceptable !== false && !talkSaid(answer, w) && (talkSaidLoose(answer, w) || (turn.mode === 'speak' && talkSaidSound(answer, w)))
     if (((used.some(u => talkForms(w).includes(u.replace(TALK_PUNCT_RX, '')) || u === w) && talkSaid(answer, w)) || near)) { prog[w].spoken = true; if (turn && turn.words.includes(w)) prog[w].listened = prog[w].listened || turn.mode === 'speak' } })
   // v812b (17 Dec report: ข่าว was said but not credited because the judge did not list it): a lesson word that really is in the learner's text counts as said
   // unless the answer was judged unacceptable (the text is the proof, not the model's list); saying it also shows they know it
@@ -19974,7 +19983,8 @@ function talkSpeak(text, male, rate, stopRef, onStart) {
   // v810: one clip per phrase. v811 (owner, 17 Dec: the flow was hard to follow): a Thai line is split at its own spaces (phrase breaks),
   // every phrase is fetched at once and played as soon as it is ready, with a short even pause (no pauses between words inside a phrase)
   const clean = String(text || '').replace(/[?？!！"“”]/g, '').replace(/\s+/g, ' ').trim()
-  const phrases = clean.split(' ').filter(Boolean)
+  // v817 (owner, 18 Dec: the spaces make long dead pauses): the line is ONE clip and its spaces become commas, a short even pause
+  const phrases = [clean.replace(/\s+/g, ', ')].filter(Boolean)
   let started = false; const start = () => { if (!started) { started = true; try { onStart && onStart() } catch (e) {} } }
   return new Promise(async resolve => {
     if (!clean) return resolve(false)

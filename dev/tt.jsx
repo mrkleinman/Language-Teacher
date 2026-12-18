@@ -19790,6 +19790,8 @@ function talkPickCandidate(out, lex, words, log) {
 const TALK_FALLBACKS = {
   male: [['อ๋อ เหรอครับ', 'Oh, really?'], ['จริงเหรอครับ ฮ่าๆ', 'Really? Haha.'], ['เหรอครับ เล่าต่อเลย', 'Oh? Tell me more.']],
   female: [['อ๋อ เหรอคะ', 'Oh, really?'], ['จริงเหรอคะ ฮ่าๆ', 'Really? Haha.'], ['เหรอคะ เล่าต่อเลย', 'Oh? Tell me more.']] }
+// a transcript the judge cannot make sense of: a short ask to say it again (ready-made, always allowed)
+function talkAgainLine(male) { return male === false ? { thai: 'ไม่ได้ยินค่ะ พูดอีกทีได้ไหมคะ', english: 'Sorry, I did not catch that. Can you say it again?', romanization: '', fallback: true } : { thai: 'ไม่ได้ยินครับ พูดอีกทีได้ไหมครับ', english: 'Sorry, I did not catch that. Can you say it again?', romanization: '', fallback: true } }
 function talkFallbackLine(track, lex, log, male) {
   const used = new Set((log || []).filter(e => e.who === 'app').slice(-3).map(e => e.text))
   const list = TALK_FALLBACKS[male === false ? 'female' : 'male'].filter(x => talkCheckFree({ thai: x[0] }, lex).ok)
@@ -19950,12 +19952,12 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
     'LESSON WORDS (when the learner says one correctly in Thai, list it in used_correctly): ' + ctx.focus.map(f => f.thai).join(', ') + '\n' +
     'HOW TO ANSWER: when the learner has just spoken, FIRST judge what they said as a reply to your last turn: understood = it shows they understood your last turn (a sensible Thai OR English answer counts); ' +
     'acceptable = understandable and a sensible reply (jokes, questions back and new topics are fine); used_correctly = which lesson words THEY said correctly in Thai (speech recognition may write a wrong tone mark, e.g. ซ่อม for ซ้อม: count the word as said when the meaning fits); ' +
-    'corrected_thai + reason_en only for a REAL slip a person would make (grammar, a wrong word); speech recognition often garbles words (digits, nonsense, a word that sounds like the right one): then leave corrected_thai empty, never guess a different word, and write reason_en to the learner as "you";  learner_fact = anything new they told you about themselves, in a few English words, else "". ' +
+    'corrected_thai + reason_en only for a REAL slip a person would make (grammar, a wrong word); speech recognition often garbles words (digits, nonsense, a word that sounds like the right one): then leave corrected_thai empty, never guess a different word, and write reason_en to the learner as "you";  learner_fact = anything new they told you about themselves, in a few English words, else ""; heard_en = a LITERAL English translation of exactly what the learner said (the learner cannot read Thai), meant_en = what they most likely MEANT in English if that clearly differs, else ""; garbled = true ONLY when the text is so scrambled that you cannot tell what they meant (then do not react to it: the app will ask them to say it again). ' +
     'THEN write your next turn: SHORT, about 8 words, never more than ' + (TALK.maxWords - 2) + ' words in all: 1. REACT to what they said, in a few words: if they asked you something, ANSWER it as yourself (they may lead the conversation); if they told you something, respond to THAT. Never ignore it. ' +
     '2. Then add something of your own (a short story, an opinion, a joke) OR ask something. A question is welcome but NOT needed every time (at most one). Vary how your turns start; do not repeat the shape of your last turn. Most turns (at least half) have NO interjection at all: react by picking up what they said (e.g. echo it back as a question, like ตอนเย็นเหรอครับ) in 2 to 4 words; the speech recognition may have written a wrong word, so echo only words from the approved list and never a word that is not on it. Never use the same opening reaction as in your last 4 turns, at most one interjection per line, and never repeat or rephrase an earlier question: each turn moves to a small new topic built on their answer. It is a chat between friends, not a lesson. ' +
     'Keep "english" short and leave "romanization" short too.\n' +
     'Write 4 DIFFERENT next turns (4 to 8 words each, using only approved words; the last one the simplest, with the most basic words). Every turn must make sense on its own and be something a person would really say: if the lesson word does not fit naturally (e.g. ลง, แทน, or a noun like มีด in a food question), leave it out of that turn rather than writing a nonsense sentence. If the learner asked or told you something, every turn answers or reacts to it first. ' +
-    'Return JSON only: {"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"","free":false,"thai":"...","english":"...","romanization":"...","more":[{"thai":"...","english":"..."},{"thai":"...","english":"..."},{"thai":"...","english":"..."}]} (leave the judging fields out when the learner has not spoken yet).'
+    'Return JSON only: {"understood":true,"acceptable":true,"used_correctly":[],"corrected_thai":"","reason_en":"","learner_fact":"","heard_en":"","meant_en":"","garbled":false,"free":false,"thai":"...","english":"...","romanization":"...","more":[{"thai":"...","english":"..."},{"thai":"...","english":"..."},{"thai":"...","english":"..."}]} (leave the judging fields out when the learner has not spoken yet).'
   return fixed + PROMPT_CACHE_MARK +
     'SCENE: ' + sc.intro + '\n' +
     (facts.length ? 'WHAT THE LEARNER HAS TOLD YOU (remember and use it): ' + facts.join(' | ') + '\n' : '') +
@@ -20041,7 +20043,7 @@ function talkReportText(track, st, focus, held, cost) {
       ((st.voiceTimings || []).length ? ' · voice starts after ' + (st.voiceTimings.reduce((a, b) => a + b, 0) / st.voiceTimings.length).toFixed(1) + ' s on average' : ''), '',
     'COST: ' + cost.n + ' requests · US$' + cost.usd.toFixed(4) + ' (≈ S$' + (cost.usd * AI_USD_TO_SGD).toFixed(4) + ')',
     ...Object.entries(cost.byStage).map(([k, v]) => '  ' + k + ': ' + v.n + ' requests · US$' + v.usd.toFixed(4)), '',
-    'TRANSCRIPT:', ...st.log.map(e => (e.who === 'app' ? ((st.persona && st.persona.roman) || 'APP').toUpperCase() + ': ' : e.who === 'you' ? 'YOU: ' : e.who === 'teacher' ? 'TEACHER: ' : '   ') + e.text + (e.english ? '  — ' + e.english : ''))]
+    'TRANSCRIPT:', ...st.log.map(e => (e.who === 'app' ? ((st.persona && st.persona.roman) || 'APP').toUpperCase() + ': ' : e.who === 'you' ? 'YOU: ' : e.who === 'teacher' ? 'TEACHER: ' : '   ') + e.text + (e.english ? '  — ' + e.english : '') + (e.gloss ? '  [' + e.gloss + ']' : ''))]
   return lines.join('\n')
 }
 
@@ -20134,7 +20136,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       if (turn) { turn.freeOk = true; turn.nudge = (s.sinceWord || 0) >= TALK.nudgeAfter }   // v811 free chat: the lesson word is optional; after a few turns without one, a nudge
       if (!turn) { if (last && !verdictDone) talkApplyVerdict(s, prevTurn, null, answerText); await finish(true); return }
       if (s.sceneChanged) { s.log.push({ who: 'note', text: s.scenes[turn.scene].intro }); }
-      let retry = '', got = null
+      let retry = '', got = null, garbledNow = false
       for (let a = 0; a <= TALK.rewrites; a++) {
         let out
         try { out = talkParseJson(await talkAsk(ctx, 'T_talk_turn', talkTurnPrompt(ctx, s, turn, verdictDone ? null : last, retry), 700, 0.7)) }
@@ -20142,6 +20144,8 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
           talkEvent(s, 'failed', String(e && e.message || e).slice(0, 200))
           setError('The AI request failed: ' + String(e && e.message || e).slice(0, 140)); setPhase('talking'); hfAfterError(answerText); return }
         if (last && !verdictDone && out) { talkApplyVerdict(s, prevTurn, out, answerText); verdictDone = true
+          { const ly = s.log.slice().reverse().find(e => e.who === 'you'); if (ly && out.heard_en) { ly.gloss = 'heard: ' + String(out.heard_en).slice(0, 140) + (out.meant_en ? ' · meant: ' + String(out.meant_en).slice(0, 140) : '') }
+            if (out.garbled === true) { garbledNow = true; talkEvent(s, 'mic', 'garbled transcript: ' + answerText + (out.heard_en ? ' (heard as: ' + out.heard_en + ')' : '')) } }
           if (out.corrected_thai && !out.acceptable && !talkMicSuspect(s.progress, answerText, out.corrected_thai, prevTurn && prevTurn.line)) s.log.push({ who: 'note', text: 'Better: ' + out.corrected_thai + (out.reason_en ? ' — ' + out.reason_en : '') })
           let again = talkNextTurn(s); if (!again && addSegment(s)) { again = talkNextTurn(s); Object.assign(turn, again, { nudge: true }); s.log.push({ who: 'note', text: s.scenes[again.scene].intro }); s.sceneChanged = false }
           if (!again) { await talkSave(track, s); await finish(true); return }
@@ -20153,6 +20157,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       }
       if (!got) { got = talkFallbackLine(track, ctx.lex, s.log, ctx.male); talkEvent(s, 'rejected', 'no approved line after ' + (TALK.rewrites + 1) + ' tries: a ready-made line was used (' + got.thai + ')') }
       s.sceneChanged = false
+      if (garbledNow) got = talkAgainLine(ctx.male)   // v821: a transcript too scrambled to judge: ask again, do not react to it
       got.thai = talkTrimFiller(got.thai, s.log)
       turn.line = String(got.thai).trim(); turn.english = String(got.english || ''); turn.roman = String(got.romanization || '')
       turn.free = !turn.words.some(w => talkSaid(turn.line, w)); s.lastFree = turn.free
@@ -20373,6 +20378,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
           : e.who === 'teacher' ? <div key={i} style={{ background: '#13203a', border: '1px solid #2d3a6b', borderRadius: 10, padding: 10, fontSize: 13, whiteSpace: 'pre-wrap' }}>👩‍🏫 {e.text}</div>
           : <div key={i} style={{ alignSelf: e.who === 'app' ? 'flex-start' : 'flex-end', maxWidth: '85%', background: e.who === 'app' ? 'var(--surface)' : '#1e2a4a', border: '1px solid var(--border)', borderRadius: 12, padding: '8px 12px' }}>
               <div className="thai" style={{ fontSize: e.who === 'app' ? 22 : 17 }}>{e.text}</div>
+              {e.who === 'you' && e.gloss && <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, fontStyle: 'italic' }}>{e.gloss}</div>}
               {e.who === 'app' && i === st.log.length - 1 && showEn && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>{e.roman}{e.roman ? ' · ' : ''}{e.english}</div>}
             </div>)}
         {phase === 'thinking' && <div style={{ alignSelf: 'flex-start', display: 'flex', gap: 6, alignItems: 'center', color: 'var(--muted)', fontSize: 12 }}><Spinner size={14} /></div>}

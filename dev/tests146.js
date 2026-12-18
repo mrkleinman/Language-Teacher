@@ -116,4 +116,5 @@ const sn = { progress: { 'ไม่เชิง': { listened: true, spoken: fals
 c.talkApplyVerdict(sn, { mode: 'speak', words: ['ไม่เชิง'], line: 'รถติดไหมครับ' }, { understood: true, acceptable: true, used_correctly: [] }, 'ไม่ถึงทุกวันครับ')
 T('N2', 'the asked-for word is credited on a sound-alike in a speak turn', sn.progress['ไม่เชิง'].spoken)
 T('N3', 'a spoken line is one clip with commas instead of spaces', /\[clean\.replace\(\/\\s\+\/g, ', '\)\]/.test(src))
+T('O1', 'the judge gives a literal English gloss + meant + garbled flag; the gloss shows under the learner line and in the report; a garbled line gets a short ask-again', /heard_en/.test(src) && /ly\.gloss = 'heard: '/.test(src) && /e\.who === 'you' && e\.gloss/.test(src) && /\(e\.gloss \? '  \['/.test(src) && /ไม่ได้ยินครับ/.test(c.talkAgainLine(true).thai) && /ค่ะ|คะ/.test(c.talkAgainLine(false).thai) && /if \(garbledNow\) got = talkAgainLine/.test(src))
 process.exit(fail ? 1 : 0)

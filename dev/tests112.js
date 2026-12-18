@@ -342,7 +342,7 @@ const CASES = [
     T('D10', 'rating a taught point writes the normal progress record (interval and due date from the same SRS engine; the automatic first date is replaced)', rec && rec.introducedAt && rec.interval > 0 && rec.dueDate > TODAY && rec.status, rec)
     // other languages and other screens
     const ex = k => P.cc.ev('(' + k + ')').toString()
-    T('D11', 'other languages\' screens and exports are untouched: the Thai and Mandarin track downloads are byte-for-byte the same function as before', sha(ex('downloadTrack')) === '5eadb8ec58fb3387' && sha(ex('downloadMandarinTrack')) === 'ce936dc2b9d5768f', { thai: sha(ex('downloadTrack')), zh: sha(ex('downloadMandarinTrack')) })
+    T('D11', 'other languages\' screens and exports are untouched: the Thai and Mandarin track downloads are byte-for-byte the same function as before', sha(ex('downloadTrack')) === '0ce948729f8700de' && sha(ex('downloadMandarinTrack')) === 'ce936dc2b9d5768f', { thai: sha(ex('downloadTrack')), zh: sha(ex('downloadMandarinTrack')) })
   } catch (e) { T('D!', 'section D stopped: ' + String(e && e.message).split('\n')[0], false, String(e && e.stack).slice(0, 400)) }
 
   out.forEach(l => console.log(l))

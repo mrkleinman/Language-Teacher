@@ -88,8 +88,9 @@ function framing(lang, sp, k) {
   if (lang === 'ja') return { _framing: true, speaker: sp, japanese: 'こんにちは。', reading: 'こんにちは。', romaji: 'konnichiwa.', english: 'Hello.', prompt: 'greet', segments: [] }
   return { _framing: true, speaker: sp, chinese: '你好。', thai: '你好。', pinyin: 'nǐ hǎo.', english: 'Hello.', prompt: 'greet', segments: [] }
 }
-function bridge(lang, t) {
-  if (lang === 'th') return { pairType: 'bridge', speaker: 'B', thai: 'จริงเหรอคะ', english: 'Really?', prompt: 'She asks if that is true', supportsTargetId: t.id, _semanticState: 'VERIFIED', _semNat: 5, _semCue: 5, targetId: null, wordId: null }
+function bridge(lang, t, k) {
+  // v816: varied wording — the final pass removes a bridge line that only repeats the line before it
+  if (lang === 'th') return { pairType: 'bridge', speaker: 'B', thai: ['จริงเหรอคะ', 'อ๋อ เหรอคะ', 'ดีจังเลยค่ะ', 'ใช่ค่ะ', 'โอเคค่ะ'][(k || 0) % 5], english: 'Really?', prompt: 'She asks if that is true', supportsTargetId: t.id, _semanticState: 'VERIFIED', _semNat: 5, _semCue: 5, targetId: null, wordId: null }
   if (lang === 'ja') return { pairType: 'bridge', speaker: 'B', japanese: '本当？', reading: 'ほんとう？', romaji: 'hontou?', english: 'Really?', prompt: 'Ask if that is true', supportsTargetId: t.id, segments: [] }
   return { pairType: 'bridge', speaker: 'B', chinese: '真的吗？', thai: '真的吗？', pinyin: 'zhēn de ma?', english: 'Really?', prompt: 'Ask if that is true', supportsTargetId: t.id, segments: [] }
 }
@@ -99,7 +100,7 @@ function makeTrack(S, lang, o = {}) {
   S.targets.forEach((t, ti) => {
     const n = o.counts && o.counts[t.id] != null ? o.counts[t.id] : 3
     for (let k = 0; k < n; k++) pairs.push(targetPair(lang, sentence(S, lang, t, 'gen', k), t, k))
-    for (let b = 0; b < (o.bridges && o.bridges[t.id] || (o.bridgeEach ? 1 : 0)); b++) pairs.push(bridge(lang, t))
+    for (let b = 0; b < (o.bridges && o.bridges[t.id] || (o.bridgeEach ? 1 : 0)); b++) pairs.push(bridge(lang, t, b))
   })
   const newIds = new Set(o.newIds || [])
   const track = { createdAt: '2026-09-29T0' + lang.length + ':00:00.000Z-' + lang + (o.tag || ''), date: '29 Sept 2026', mode: 'daily', trackMode: 'daily', language: lang,

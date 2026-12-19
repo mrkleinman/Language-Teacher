@@ -19602,6 +19602,76 @@ const TALK_PROGRESS_KEY = 'tt-talk-progress'
 const TALK = { limitUsd: 0.5, maxWords: 16, rewrites: 1, triesPerScene: 3, rate: 0.7, repeatRate: 0.55,
   // hands-free (v808): after the learner pauses, send — sooner when the answer sounds finished (ends in a polite particle)
   phraseGapMs: 180, pauseDoneMs: 1000, pauseOpenMs: 2000, hardMaxWords: 24, nudgeAfter: 1, sessionWords: 6, quietRepeatMs: 12000 }
+// v822 (owner 19 Dec: "connect it and give me the choice of which listener i want"): a second listener for talk practice. It records the
+// microphone, cuts the clip when the learner pauses, sends 16 kHz mono WAV to the desktop server (POST /api/stt, Lomasub-open) and hands
+// the text back through the same interface as the browser's SpeechRecognition, so hands-free and tap-to-talk need no second code path.
+const TALK_LISTEN_KEY = 'tt-talk-listener'          // 'phone' (browser recogniser, the default) | 'desk' (desktop recogniser)
+const TALK_DESK = { failedAt: 0 }
+function talkListenerChoice() { try { return localStorage.getItem(TALK_LISTEN_KEY) === 'desk' ? 'desk' : 'phone' } catch (e) { return 'phone' } }
+function talkDeskReady() { try { return !!(msTtsServer() && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext)) } catch (e) { return false } }
+function talkDeskUsable() { return talkListenerChoice() === 'desk' && talkDeskReady() && Date.now() - TALK_DESK.failedAt > 60000 }
+// float samples at `rate` Hz → 16 kHz mono 16-bit WAV bytes (box-average down-sampling)
+function talkWav16k(chunks, rate) { return new Blob([talkWavBytes(chunks, rate)], { type: 'audio/wav' }) }
+function talkWavBytes(chunks, rate) {
+  let n = 0; for (const c of chunks) n += c.length
+  const all = new Float32Array(n); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length }
+  const ratio = rate / 16000, m = Math.max(1, Math.floor(n / ratio)), pcm = new Int16Array(m)
+  for (let i = 0; i < m; i++) { const a = Math.floor(i * ratio), b = Math.max(a + 1, Math.min(n, Math.floor((i + 1) * ratio))); let sum = 0; for (let j = a; j < b; j++) sum += all[j]
+    const v = Math.max(-1, Math.min(1, sum / (b - a))); pcm[i] = v < 0 ? v * 32768 : v * 32767 }
+  const buf = new ArrayBuffer(44 + m * 2), dv = new DataView(buf), w = (off, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(off + i, t.charCodeAt(i)) }
+  w(0, 'RIFF'); dv.setUint32(4, 36 + m * 2, true); w(8, 'WAVE'); w(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true)
+  dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, 'data'); dv.setUint32(40, m * 2, true)
+  new Int16Array(buf, 44, m).set(pcm)
+  return buf
+}
+async function talkDeskTranscribe(wav) {
+  const base = msTtsServer(), code = await cloudAccessCode()
+  if (!base || !code) throw new Error('no desktop address')
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 20000)
+  try {
+    const r = await fetch(base + '/api/stt', { method: 'POST', headers: { 'Content-Type': 'audio/wav', 'x-lt-access': code }, body: wav, signal: ac.signal })
+    if (!r.ok) throw new Error('stt ' + r.status)
+    const j = await r.json(); return { text: String(j && j.text || '').trim(), ms: Number(j && j.ms) || 0 }
+  } finally { clearTimeout(timer) }
+}
+class TalkDeskRec {
+  constructor() { this.lang = ''; this.interimResults = false; this.continuous = false; this.maxAlternatives = 1; this.onresult = null; this.onend = null; this.onerror = null; this._done = false; this._stopNow = false }
+  async start() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } })
+      if (this._done) { stream.getTracks().forEach(t => t.stop()); return }
+      const ctx = new AC(), src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain()
+      mute.gain.value = 0; src.connect(proc); proc.connect(mute); mute.connect(ctx.destination)
+      this._cleanup = () => { try { proc.onaudioprocess = null; proc.disconnect(); src.disconnect() } catch (e) {}; try { stream.getTracks().forEach(t => t.stop()) } catch (e) {}; try { ctx.close() } catch (e) {} }
+      const chunks = [], rate = ctx.sampleRate; let spoke = false, quiet = 0, speech = 0, total = 0, calib = 0, noise = 0
+      this._finish = () => this._send(chunks, rate, spoke && speech >= 250)
+      proc.onaudioprocess = ev => {
+        if (this._done) return
+        const d = new Float32Array(ev.inputBuffer.getChannelData(0)); let sq = 0; for (let i = 0; i < d.length; i++) sq += d[i] * d[i]
+        const rms = Math.sqrt(sq / d.length), ms = d.length / rate * 1000; total += ms
+        if (calib < 3) { noise = Math.max(noise, Math.min(rms, 0.012)); calib++ }
+        const th = Math.max(0.02, noise * 2.5)
+        if (rms > th) { spoke = true; quiet = 0; speech += ms } else if (spoke) quiet += ms
+        chunks.push(d); if (!spoke && chunks.length > 4) chunks.shift()   // a little lead-in before the first word, no more
+        if ((spoke && quiet >= 1000) || total >= 25000 || (!spoke && total >= 10000) || this._stopNow) this._finish()
+      }
+    } catch (e) { this._fail(e && e.name === 'NotAllowedError' ? 'not-allowed' : 'audio-capture') }
+  }
+  stop() { this._stopNow = true; if (this._finish) this._finish(); else this._end() }
+  abort() { this._done = true; if (this._cleanup) this._cleanup(); this._cleanup = null; if (this.onend) { const f = this.onend; this.onend = null; try { f() } catch (e) {} } }
+  _fail(code) { if (this._done) return; this._done = true; if (this._cleanup) this._cleanup(); if (this.onerror) try { this.onerror({ error: code }) } catch (e) {}; this._end() }
+  _end() { this._done = true; if (this._cleanup) this._cleanup(); this._cleanup = null; const f = this.onend; this.onend = null; if (f) try { f() } catch (e) {} }
+  async _send(chunks, rate, hasSpeech) {
+    if (this._done) return; this._done = true; if (this._cleanup) this._cleanup(); this._cleanup = null
+    if (!hasSpeech) { if (this.onerror) try { this.onerror({ error: 'no-speech' }) } catch (e) {}; return this._end() }
+    try {
+      const t0 = Date.now(), out = await talkDeskTranscribe(talkWav16k(chunks, rate)); TALK_DESK.lastMs = Date.now() - t0
+      if (out.text && this.onresult) { const row = [{ transcript: out.text }]; row.isFinal = true; try { this.onresult({ results: [row] }) } catch (e) {} }
+    } catch (e) { TALK_DESK.failedAt = Date.now(); if (this.onerror) try { this.onerror({ error: 'network' }) } catch (e2) {} }
+    this._end()
+  }
+}
 const TALK_HF_KEY = 'tt-talk-handsfree'
 // what the learner said, as a hands-free command (Thai, because the mic listens in Thai), or null for a real answer
 // v811 (owner, 17 Dec: "พูดอีกครั้ง ผมไม่เข้าใจ…" was judged as an answer and the talk moved on): a short Thai request for help or a repeat,
@@ -20043,7 +20113,7 @@ function talkReportText(track, st, focus, held, cost) {
       ((st.voiceTimings || []).length ? ' · voice starts after ' + (st.voiceTimings.reduce((a, b) => a + b, 0) / st.voiceTimings.length).toFixed(1) + ' s on average' : ''), '',
     'COST: ' + cost.n + ' requests · US$' + cost.usd.toFixed(4) + ' (≈ S$' + (cost.usd * AI_USD_TO_SGD).toFixed(4) + ')',
     ...Object.entries(cost.byStage).map(([k, v]) => '  ' + k + ': ' + v.n + ' requests · US$' + v.usd.toFixed(4)), '',
-    'TRANSCRIPT:', ...st.log.map(e => (e.who === 'app' ? ((st.persona && st.persona.roman) || 'APP').toUpperCase() + ': ' : e.who === 'you' ? 'YOU: ' : e.who === 'teacher' ? 'TEACHER: ' : '   ') + e.text + (e.english ? '  — ' + e.english : '') + (e.gloss ? '  [' + e.gloss + ']' : ''))]
+    'TRANSCRIPT:', ...st.log.map(e => (e.who === 'app' ? ((st.persona && st.persona.roman) || 'APP').toUpperCase() + ': ' : e.who === 'you' ? 'YOU: ' : e.who === 'teacher' ? 'TEACHER: ' : '   ') + e.text + (e.english ? '  — ' + e.english : '') + (e.gloss ? '  [' + e.gloss + ']' : '') + (e.via ? '  {' + (e.via === 'desk' ? 'desktop listener' : 'phone listener') + '}' : ''))]
   return lines.join('\n')
 }
 
@@ -20081,6 +20151,14 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   useEffect(() => () => { stopRef.current = true; hfRef.current = false; hfClear(); try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}; try { recRef.current && recRef.current.abort() } catch (e) {}; hfUnlock() }, [])
   const st = stRef.current
   const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
+  const [listener, setListener] = useState(talkListenerChoice), viaRef = useRef('typed')
+  const SRX = SR || (talkDeskReady() ? TalkDeskRec : null)   // a browser without Thai recognition can still use the desktop listener
+  function newRec() {   // the chosen listener, or the phone's when the desktop one is off / unreachable (the chat never gets stuck)
+    if (talkDeskUsable()) { const r = new TalkDeskRec(); r.isDesk = true; return r }
+    if (!SR) throw new Error('no recogniser')
+    return new SR()
+  }
+  function pickListener(v) { try { localStorage.setItem(TALK_LISTEN_KEY, v) } catch (e) {}; setListener(v); TALK_DESK.failedAt = 0; talkEvent(stRef.current, 'mic', 'listener set to ' + (v === 'desk' ? 'desktop (Lomasub)' : 'phone (Chrome)')) }
 
   function newCtx(persona) {
     const lex = talkLexicon(words.approved.concat([{ thai: persona.name }]))
@@ -20201,7 +20279,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       if (talkEnglishIsRequest(a)) { stRef.current.log.push({ who: 'you', text: a }); rerender(); return askHelp(true, a) }
       // an English ANSWER: it can show they understood (heard), never that they said the Thai word
     }
-    stRef.current.log.push({ who: 'you', text: a }); setAnswer(''); setError('')
+    stRef.current.log.push({ who: 'you', text: a, via: viaRef.current === 'typed' ? undefined : viaRef.current }); viaRef.current = 'typed'; setAnswer(''); setError('')
     await nextTurn(a)
   }
   // ── hands-free: listen after each line, send when the learner pauses, speak everything ──
@@ -20226,24 +20304,25 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     else { hfClear(); try { recRef.current && recRef.current.abort() } catch (e) {}; setListening(false); hfUnlock() }
   }
   function hfListen() {
-    if (!hfRef.current || !SR || stopRef.current || phaseRef.current !== 'talking') return
+    if (!hfRef.current || !SRX || stopRef.current || phaseRef.current !== 'talking') return
     hfClear(); hfLock()
     hf.current.sending = false; hf.current.base = answerRef.current ? answerRef.current.trim() + ' ' : ''
     if (hf.current.base.trim()) hf.current.timer = setTimeout(() => hfDone(hf.current.base.trim()), talkPauseMs(hf.current.base))   // a restart keeps the pending send
     let r
-    try { r = new SR() } catch (e) { return }
+    try { r = newRec() } catch (e) { return }
     recRef.current = r
     r.lang = 'th-TH'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1
     let heard = ''
     r.onresult = ev => {
       let fin = '', mid = ''
       for (let i = 0; i < ev.results.length; i++) { if (ev.results[i].isFinal) fin += ev.results[i][0].transcript; else mid += ev.results[i][0].transcript }
-      heard = (hf.current.base + fin + mid).trim(); setAnswer(heard)
+      heard = (hf.current.base + fin + mid).trim(); setAnswer(heard); viaRef.current = r.isDesk ? 'desk' : 'phone'
       clearTimeout(hf.current.quiet); clearTimeout(hf.current.timer)
       hf.current.timer = setTimeout(() => hfDone(heard), talkPauseMs(heard))
     }
     r.onerror = ev => {
       const code = ev && ev.error || 'error'
+      if (r.isDesk && code === 'network') { stRef.current && stRef.current.log.push({ who: 'note', text: "🎙 The desktop listener did not answer, so the phone's listener is used for now." }); rerender() }
       if (code === 'not-allowed' || code === 'service-not-allowed') { hfRef.current = false; setHandsFree(false); setError('The microphone is blocked: allow it for this site to use hands-free.') }
       if (code !== 'no-speech' && code !== 'aborted') talkEvent(stRef.current, 'mic', 'hands-free speech recognition: ' + code)
     }
@@ -20294,13 +20373,13 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
     await send(t)
   }
   function mic() {
-    if (!SR) return
+    if (!SRX) return
     if (hfRef.current) return toggleHandsFree()
     if (listening) { try { recRef.current && recRef.current.stop() } catch (e) {}; return }
-    const r = new SR(); recRef.current = r
+    let r; try { r = newRec() } catch (e) { return }; recRef.current = r
     r.lang = 'th-TH'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1
-    r.onresult = ev => { let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; setAnswer(t) }
-    r.onend = () => setListening(false); r.onerror = ev => { setListening(false); talkEvent(stRef.current, 'mic', 'speech recognition: ' + (ev && ev.error || 'error')) }
+    r.onresult = ev => { let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; setAnswer(t); viaRef.current = r.isDesk ? 'desk' : 'phone' }
+    r.onend = () => setListening(false); r.onerror = ev => { setListening(false); talkEvent(stRef.current, 'mic', (r.isDesk ? 'desktop listener: ' : 'speech recognition: ') + (ev && ev.error || 'error')); if (r.isDesk && ev && ev.error === 'network') { stRef.current && stRef.current.log.push({ who: 'note', text: "🎙 The desktop listener did not answer, so the phone's listener is used for now. Tap the mic again." }); rerender() } }
     try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}
     setListening(true); r.start()
   }
@@ -20356,8 +20435,8 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         {!msTtsReady() && <span style={{ color: 'var(--muted)', fontSize: 11 }}>(phone voice: set your server in Settings → Online copy for the Microsoft voice)</span>}
       </div>
       <div style={{ fontSize: 13 }}>Voice speed {rateBar}</div>
-      {!SR && <div style={{ fontSize: 12, color: 'var(--muted)' }}>This browser has no Thai speech recognition: type your answers.</div>}
-      {SR && <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      {!SRX && <div style={{ fontSize: 12, color: 'var(--muted)' }}>This browser has no Thai speech recognition: type your answers.</div>}
+      {SRX && <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <button style={{ ...btn, alignSelf: 'flex-start', borderColor: handsFree ? '#10b981' : 'var(--border)', color: handsFree ? '#10b981' : 'var(--text)' }} onClick={toggleHandsFree} data-talk-handsfree="1">🚗 Hands-free: {handsFree ? 'on' : 'off'}</button>
         <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>Hands-free: the app listens after each line and answers when you pause, and it reads notes and help aloud. Ask anything in English ("say that again", "slower", "what does that mean?") and the teacher answers in English. In Thai, <span className="thai">อีกที</span> (again), <span className="thai">ไม่เข้าใจ</span> (help) and <span className="thai">พอแล้ว</span> (stop) work too. Keep the app open with the screen on. Start it before you set off.</div>
       </div>}
@@ -20378,7 +20457,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
           : e.who === 'teacher' ? <div key={i} style={{ background: '#13203a', border: '1px solid #2d3a6b', borderRadius: 10, padding: 10, fontSize: 13, whiteSpace: 'pre-wrap' }}>👩‍🏫 {e.text}</div>
           : <div key={i} style={{ alignSelf: e.who === 'app' ? 'flex-start' : 'flex-end', maxWidth: '85%', background: e.who === 'app' ? 'var(--surface)' : '#1e2a4a', border: '1px solid var(--border)', borderRadius: 12, padding: '8px 12px' }}>
               <div className="thai" style={{ fontSize: e.who === 'app' ? 22 : 17 }}>{e.text}</div>
-              {e.who === 'you' && e.gloss && <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, fontStyle: 'italic' }}>{e.gloss}</div>}
+              {e.who === 'you' && (e.gloss || e.via) && <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, fontStyle: 'italic' }}>{e.gloss}{e.via ? (e.gloss ? ' · ' : '') + '🎙 ' + (e.via === 'desk' ? 'desktop' : 'phone') : ''}</div>}
               {e.who === 'app' && i === st.log.length - 1 && showEn && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>{e.roman}{e.roman ? ' · ' : ''}{e.english}</div>}
             </div>)}
         {phase === 'thinking' && <div style={{ alignSelf: 'flex-start', display: 'flex', gap: 6, alignItems: 'center', color: 'var(--muted)', fontSize: 12 }}><Spinner size={14} /></div>}
@@ -20392,7 +20471,8 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <div style={{ fontSize: 12, color: 'var(--muted)' }}>{st && st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)] ? st.scenes[Math.min(st.sceneIdx, st.scenes.length - 1)].title + ' · ' : ''}<b style={{ color: 'var(--gold)' }}>{st && st.segTotal > 1 ? 'Segment ' + Math.min(st.segNo || 1, st.segTotal) + '/' + st.segTotal + ' · ' : ''}{covered}/{shown.length}</b> covered</div>
         <div style={{ display: 'flex', gap: 6 }}>
-          {SR && <button style={{ ...btn, padding: '6px 10px', borderColor: handsFree ? '#10b981' : 'var(--border)', color: handsFree ? '#10b981' : 'var(--text)' }} onClick={toggleHandsFree} title="Hands-free: listens and answers when you pause">🚗 {handsFree ? 'On' : 'Off'}</button>}
+          {SRX && <button style={{ ...btn, padding: '6px 10px', borderColor: listener === 'desk' ? '#8b5cf6' : 'var(--border)', color: listener === 'desk' ? '#8b5cf6' : 'var(--text)' }} onClick={() => pickListener(listener === 'desk' ? 'phone' : 'desk')} title="Which listener hears you: the phone's (Chrome) or the desktop's (Lomasub). Tap to switch.">👂 {listener === 'desk' ? 'Desktop' : 'Phone'}</button>}
+          {SRX && <button style={{ ...btn, padding: '6px 10px', borderColor: handsFree ? '#10b981' : 'var(--border)', color: handsFree ? '#10b981' : 'var(--text)' }} onClick={toggleHandsFree} title="Hands-free: listens and answers when you pause">🚗 {handsFree ? 'On' : 'Off'}</button>}
           <button style={{ ...btn, padding: '6px 10px' }} onClick={pauseChat} title="Save this chat and leave; resume it later">⏸ Pause</button>
           <button style={{ ...btn, padding: '6px 10px', color: '#ef4444' }} onClick={() => finish(false)}>⏹ Stop</button>
         </div>
@@ -20409,8 +20489,8 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         <button style={btn} disabled={!st} onClick={() => { const t = answer.trim(); if (!t) { setError('Type what went wrong in the answer box, then press 🐞.'); return } talkEvent(stRef.current, 'learner_report', t); stRef.current.log.push({ who: 'note', text: '🐞 noted: ' + t }); setAnswer(''); setError(''); rerender() }} title="Report a problem: type it in the box, then press this">🐞</button>
       </div>
       <div style={{ display: 'flex', gap: 6 }}>
-        {SR && <button style={{ ...btn, background: listening ? '#3a1a1a' : 'var(--surface)', borderColor: listening ? '#ef4444' : 'var(--border)', minWidth: 52 }} disabled={phase !== 'talking'} onClick={mic}>{listening ? '⏺' : '🎤'}</button>}
-        <input value={answer} onChange={e => setAnswer(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') send() }} placeholder={SR ? 'Speak or type your answer' : 'Type your answer'}
+        {SRX && <button style={{ ...btn, background: listening ? '#3a1a1a' : 'var(--surface)', borderColor: listening ? '#ef4444' : 'var(--border)', minWidth: 52 }} disabled={phase !== 'talking'} onClick={mic}>{listening ? '⏺' : '🎤'}</button>}
+        <input value={answer} onChange={e => { viaRef.current = 'typed'; setAnswer(e.target.value) }} onKeyDown={e => { if (e.key === 'Enter') send() }} placeholder={SRX ? 'Speak or type your answer' : 'Type your answer'}
           className="thai" style={{ flex: 1, minWidth: 0, padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 16 }} />
         <button style={{ ...btn, borderColor: 'var(--gold)', color: 'var(--gold)' }} disabled={phase !== 'talking' || !answer.trim()} onClick={() => send()}>Send</button>
       </div>

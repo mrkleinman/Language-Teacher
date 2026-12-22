@@ -19979,7 +19979,32 @@ function talkCost(startedAt) {
   AI_LEDGER.forEach(r => { if (/^T_talk/.test(r.stage || '') && r.at >= startedAt && !r.deduped) { usd += r.costUsd || 0; n++; byStage[r.stage] = byStage[r.stage] || { n: 0, usd: 0 }; byStage[r.stage].n++; byStage[r.stage].usd += r.costUsd || 0 } })
   return { usd, n, byStage }
 }
+// v823 (owner 22 Dec: the chat kept saying "unreachable"): one lost connection must not end the chat. The shared request code marks a run as dead after
+// its tries (right for a track that is being written, wrong for a live chat), so talk practice clears that mark and, when the failure came quickly, tries one more round.
+function talkUnreachable(e) { return !!(e && e.fatalProvider && e.fatalProvider.reason === 'UNREACHABLE') }
 async function talkAsk(ctx, stage, prompt, maxTokens, temperature) {
+  const t0 = Date.now()
+  for (let round = 0; ; round++) {
+    try { return await talkAskOnce(ctx, stage, prompt, maxTokens, temperature) }
+    catch (e) {
+      if (!talkUnreachable(e)) throw e
+      aiForgetOutage(ctx.runId)
+      if (round >= 1 || Date.now() - t0 > 30000 || (ctx.controller && ctx.controller.signal.aborted)) throw e
+      await appSleep(3000)
+    }
+  }
+}
+// Chrome asks before a website may reach a private address (Tailscale's 100.64.0.0/10 is one). → 'denied' | 'prompt' | 'granted' | '' (this browser cannot say)
+async function talkLocalNetworkState() {
+  for (const name of ['local-network', 'local-network-access']) { try { const r = await navigator.permissions.query({ name }); if (r && r.state) return r.state } catch (e) {} }
+  return ''
+}
+function talkUnreachableText(state, raw) {
+  const why = (/\(([^()]*)\)[^()]*$/.exec(String(raw || '')) || [])[1] || ''
+  return (state === 'denied' ? 'Chrome is blocking this app from reaching your desktop. Open the app in a Chrome tab, tap the icon left of the address, then Permissions, and allow local network access.'
+    : 'Your desktop did not answer. Your chat is safe: check your connection, then tap Try again.' + (state === 'prompt' ? ' If Chrome asks about your local network, tap Allow.' : '')) + (why ? ' [' + why.slice(0, 80) + ']' : '')
+}
+async function talkAskOnce(ctx, stage, prompt, maxTokens, temperature) {
   if (talkCost(ctx.startedAt).usd >= ctx.limitUsd) { const e = new Error('TALK_LIMIT'); e.talkLimit = true; throw e }
   const prev = { runId: AI_CTX.runId, runKind: AI_CTX.runKind, trackId: AI_CTX.trackId, controller: AI_CTX.controller }
   AI_RUN_GEN_MODEL.set(ctx.runId, aiServerModelId())   // v809 (owner): talk practice always uses the optional server model, never Gemini
@@ -20151,6 +20176,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   useEffect(() => () => { stopRef.current = true; hfRef.current = false; hfClear(); try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}; try { recRef.current && recRef.current.abort() } catch (e) {}; hfUnlock() }, [])
   const st = stRef.current
   const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
+  const [retryTurn, setRetryTurn] = useState(null)   // v823: the turn that never reached the desktop, for the Try again button
   const [listener, setListener] = useState(talkListenerChoice), viaRef = useRef('typed')
   const SRX = SR || (talkDeskReady() ? TalkDeskRec : null)   // a browser without Thai recognition can still use the desktop listener
   function newRec() {   // the chosen listener, or the phone's when the desktop one is off / unreachable (the chat never gets stuck)
@@ -20203,7 +20229,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
   // one turn: judge the learner's answer (when there is one) and write the next line, checked in code; up to 2 rewrites
   async function nextTurn(answerText) {
     const ctx = ctxRef.current, s = stRef.current
-    setPhase('thinking'); setHelp('')
+    setPhase('thinking'); setHelp(''); setRetryTurn(null)
     const t0 = Date.now()
     const prevTurn = s.turn || null
     const last = answerText != null && prevTurn ? { answer: answerText, line: prevTurn.line } : null
@@ -20220,6 +20246,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
         try { out = talkParseJson(await talkAsk(ctx, 'T_talk_turn', talkTurnPrompt(ctx, s, turn, verdictDone ? null : last, retry), 700, 0.7)) }
         catch (e) { if (e.talkLimit) { setError('This lesson reached its cost limit (US$' + ctx.limitUsd.toFixed(2) + '). Raise it to carry on, or stop for the report.'); setPhase('limit'); return }
           talkEvent(s, 'failed', String(e && e.message || e).slice(0, 200))
+          if (talkUnreachable(e)) { const state = await talkLocalNetworkState(); talkEvent(s, 'failed', 'desktop unreachable; local network permission: ' + (state || 'not reported')); setError(talkUnreachableText(state, e.message)); setRetryTurn({ answer: answerText }); setPhase('talking'); if (hfRef.current) talkSayEnglish('I cannot reach your desktop. Tap try again.', stopRef); return }
           setError('The AI request failed: ' + String(e && e.message || e).slice(0, 140)); setPhase('talking'); hfAfterError(answerText); return }
         if (last && !verdictDone && out) { talkApplyVerdict(s, prevTurn, out, answerText); verdictDone = true
           { const ly = s.log.slice().reverse().find(e => e.who === 'you'); if (ly && out.heard_en) { ly.gloss = 'heard: ' + String(out.heard_en).slice(0, 140) + (out.meant_en ? ' · meant: ' + String(out.meant_en).slice(0, 140) : '') }
@@ -20465,7 +20492,7 @@ function TalkPractice({ track, vocab, apiKey, onBack }) {
       </div>
       {turn && turn.mode === 'speak' && P[turn.words[0]] && !talkCovered(P[turn.words[0]]) && <div style={{ fontSize: 13, textAlign: 'center', color: 'var(--gold)', border: '1px dashed var(--gold-dim)', borderRadius: 10, padding: '4px 8px' }}>💬 Try to answer using: <b className="thai">{turn.words[0]}</b>{(() => { const f = words.focus.find(x => x.thai === turn.words[0]); return f && f.english ? ' (' + f.english + ')' : '' })()}</div>}
       {help && <div style={{ background: '#13203a', border: '1px solid #2d3a6b', borderRadius: 10, padding: 10, fontSize: 13, whiteSpace: 'pre-wrap' }}>{help}</div>}
-      {error && <div style={{ color: '#ef4444', fontSize: 13 }}>{error}</div>}
+      {error && <div style={{ color: '#ef4444', fontSize: 13 }}>{error}{retryTurn && phase === 'talking' && <button style={{ ...btn, display: 'block', marginTop: 6, padding: '6px 12px' }} onClick={() => { hfClear(); setError(''); nextTurn(retryTurn.answer) }}>🔄 Try again</button>}</div>}
       {phase === 'limit' && <button style={btn} onClick={() => { ctxRef.current.limitUsd += TALK.limitUsd; setError(''); setPhase('talking'); nextTurn(st.log.length && st.log[st.log.length - 1].who === 'you' ? st.log[st.log.length - 1].text : null) }}>Raise the limit by US${TALK.limitUsd.toFixed(2)} and carry on</button>}
       {/* v812b (owner, 17 Dec): the chat fills the screen and sticks to the bottom; every control sits below it */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -21706,7 +21733,7 @@ function anthropicStageEffort(stage) {
 }
 // 18 Nov (the owner's 18 Nov Thai exports: a call that hung for the whole 180 s, one per track): the writing, checking and bridge stages answer in 3-65 s, so one that has not answered after 90 s
 // is stuck and is repeated (the Listening plan / planning stages, which think longer, keep the 180 s)
-function anthropicTimeoutFor(stage) { return /^(A|B|C|E|F|G|H|I|J|K|L|P|R|Y)_/.test(String(stage || '')) ? Math.min(ANTHROPIC_CONFIG.timeoutMs, 90000) : ANTHROPIC_CONFIG.timeoutMs }
+function anthropicTimeoutFor(stage) { if (/^T_talk_(turn|help)$/.test(String(stage || ''))) return 20000   /* v823: a live chat gives up on a stalled connection early and tries again */; return /^(A|B|C|E|F|G|H|I|J|K|L|P|R|Y)_/.test(String(stage || '')) ? Math.min(ANTHROPIC_CONFIG.timeoutMs, 90000) : ANTHROPIC_CONFIG.timeoutMs }
 function anthropicRequestBody({ model, messages, maxTokens, json, effort, noThinking, exactMax }) {
   const m = anthropicMessages(messages)
   // one cache breakpoint: the first message (or system) that carries the mark; every other mark is removed
@@ -21788,6 +21815,7 @@ function anthropicRetryable(status, type) {
   return status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || status === 529
 }
 const AI_ANTHROPIC_LATCH = new Map()                        // runId → fatal error (billing / auth / config): nothing more is sent
+function aiForgetOutage(runId) { AI_ANTHROPIC_LATCH.delete(runId) }   // v823: a live chat may go on after a lost connection
 function aiRunSpend(runId, provider) {
   const rows = AI_LEDGER.filter(r => r.runId === runId && r.provider === provider && !r.latched && !r.deduped && !r.cancelled)
   return { requests: rows.length, costUsd: rows.reduce((a, r) => a + (r.costUsd || 0), 0) }

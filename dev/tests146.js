@@ -29,7 +29,7 @@ T('D4', 'the turn prompt makes the reply react to what the learner said (answer 
   /REACT to what they said/.test(src) && /if they asked you something, ANSWER it/.test(src) && /NOT an interview or a quiz/.test(src) && /A question is welcome but NOT needed every time/.test(src))
 T('D5', 'English typed or spoken goes to the teacher, is answered aloud in English, and is never judged as a Thai answer',
   /if \(talkIsEnglish\(a\)\) \{/.test(src) && /return askHelp\(true, a\)/.test(src) && /s\.log\.push\(\{ who: 'teacher', text: h \}\)/.test(src))
-T('D6', 'a reaction turn does not use up the word\'s tries', /if \(turn && !turn\.free\) turn\.words\.forEach/.test(src))
+T('D6', 'v823: every answer uses up a try, also after a line without the word (else a segment never ends)', !/turn && !turn\.free/.test(src) && /turn\.counted = true/.test(src))
 
 // v809 (plan approved 16 Dec): a partner character, two-way turns, listening proof, English answers, things to learn, server model
 const pm = c.talkPickPersona(true, 1), pf = c.talkPickPersona(false, 2)
@@ -81,7 +81,7 @@ const fbm = c.talkFallbackLine({ pairs: [{ thai: 'พี่ซ้อมกับ
 T('H2', 'after a failed rewrite: a short reaction in Ton\'s own gender, never a lesson sentence, not the same twice in a row',
   fbm.fallback && /ครับ/.test(fbm.thai) && !/ค่ะ|คะ|หนู/.test(fbm.thai) && /คะ/.test(fbf.thai) && !/ครับ/.test(fbf.thai) &&
   c.talkFallbackLine({}, c.talkLexicon([]), [{ who: 'app', text: fbm.thai }], true).thai !== fbm.thai)
-T('H3', 'the lesson word is optional, with a nudge after a few turns without one', /turn\.nudge = \(s\.sinceWord \|\| 0\) >= TALK\.nudgeAfter/.test(src) && /Do this NOW, in this turn/.test(src) && /talkPickCandidate\(out, ctx\.lex, turn\.words, s\.log\)/.test(src))
+T('H3', 'the lesson word is optional, with a nudge after a few turns without one', /turn\.nudge = \(s\.sinceWord \|\| 0\) >= TALK\.nudgeAfter/.test(src) && /Do this NOW, in this turn/.test(src) && /talkPickCandidate\(out, ctx\.lex, turn\.words, s\.log, talkOverused/.test(src))
 
 // v812 (17 Dec report): Send button, English "report", a missing clip is never skipped
 T('I1', 'the Send button no longer passes the tap event as the answer', /onClick=\{\(\) => send\(\)\}>Send<\/button>/.test(src) && !/onClick=\{send\}/.test(src))
@@ -105,7 +105,7 @@ T('J6', 'a laugh/filler opener is dropped when a recent line already had one', c
 T('K1', 'a "correction" that only swaps in a lesson word the learner did not say is treated as a mic slip', c.talkMicSuspect({ 'ลง': {} }, 'ผมไปหนอง', 'ผมไปลง') && !c.talkMicSuspect({ 'ลง': {} }, 'ผมไปลง', 'ผมไปลงครับ'))
 const rp = c.talkPickCandidate({ thai: 'ซ้อมกับกระสอบทรายที่บ้านไหมครับ', more: [{ thai: 'ร้านไหนครับ' }] }, c.talkLexicon([{ thai: 'ซ้อม' }, { thai: 'กับ' }, { thai: 'กระสอบทราย' }, { thai: 'ที่บ้าน' }, { thai: 'ร้าน' }, { thai: 'ไหน' }]), [], [{ who: 'app', text: 'ซ้อมกับกระสอบทรายที่บ้านไหมครับ' }])
 T('K2', 'a question that closely repeats one of the last turns is not chosen when another passes', rp.line && rp.line.thai === 'ร้านไหนครับ')
-T('K3', 'one chat runs through every segment of the track, newest words first', /function addSegment\(s\)/.test(src) && /b\.intro\)\.localeCompare\(String\(a\.intro\)\)|String\(b\.intro\)\.localeCompare/.test(src) && /THEY ASKED YOU SOMETHING/.test(src))
+T('K3', 'segments follow one another behind a Next segment button, newest words first', /function endSegment\(s\)/.test(src) && /Next segment \(/.test(src) && /b\.intro\)\.localeCompare\(String\(a\.intro\)\)|String\(b\.intro\)\.localeCompare/.test(src) && /THEY ASKED YOU SOMETHING/.test(src))
 const sq = { scenes: [{ words: ['ก', 'ข'], intro: '' }], sceneIdx: 0, progress: { 'ก': { listened: true, spoken: false, tries: 0 }, 'ข': { listened: false, spoken: false, tries: 0 } } }
 const nt = c.talkNextTurn(sq)
 T('L1', 'a heard word gets its speaking turn right away, before the next word is introduced', nt.mode === 'speak' && nt.words[0] === 'ก' && /Try to answer using/.test(src) && /safe-area-inset-bottom/.test(src))
@@ -123,6 +123,14 @@ T('P3', 'v822: each line says which listener produced it, on screen and in the r
 T('Q1', 'v823: a denied Chrome permission is named; otherwise the message says the chat is safe and carries the real reason', (() => { const raw = 'CLAUDE HAIKU UNREACHABLE: no answer (https://x) after 3 tries — check (Failed to fetch) — your model choice was NOT changed'; return /Chrome is blocking/.test(c.talkUnreachableText('denied', raw)) && /Try again/.test(c.talkUnreachableText('', raw)) && /\[Failed to fetch\]/.test(c.talkUnreachableText('', raw)) && /tap Allow/.test(c.talkUnreachableText('prompt', raw)) })())
 T('Q2', 'v823: a stalled live-chat request is dropped after 20 s; track writing keeps its own timeouts', c.anthropicTimeoutFor('T_talk_turn') === 20000 && c.anthropicTimeoutFor('T_talk_issues') === 180000 && c.anthropicTimeoutFor('A_x') === 90000)
 T('Q3', 'v823: Try again resends the lost turn', /nextTurn\(retryTurn\.answer\)/.test(src))
+T('R1', 'v823: said words count at once and are not asked again; untried words come before let-go ones; a covered track starts over', (() => {
+  const st = { progress: { 'ซ่อม': { tries: 0 }, 'ลง': { tries: 0 } } }, turn = { words: ['ลง'], free: true }
+  c.talkCountAnswer(st, turn, 'ผมซ่อมรถครับ'); c.talkCountAnswer(st, turn, 'ผมซ่อมรถครับ')
+  const f = ['a', 'b', 'c'].map(thai => ({ thai })), n = c.talkSegmentWords(f, { a: { tries: 2 }, b: { spoken: true } }), z = c.talkSegmentWords(f, { a: { spoken: true }, b: { spoken: true }, c: { spoken: true } })
+  return st.progress['ซ่อม'].spoken && !st.progress['ลง'].spoken && st.progress['ลง'].tries === 1 && n.left === 2 && n.words.map(x => x.thai).join('') === 'ca' && z.left === 0 && z.words.length === 3 })())
+const rl = ['ซ้อมไหมครับ', 'ดีจังครับ', 'ซ้อมกี่รอบครับ'].map(text => ({ who: 'app', text }))
+T('R2', 'v823: a topic word used twice lately is avoided when another line is there, unless it is the lesson word', (() => { const o = c.talkOverused(rl, ['ซ้อม', 'ชอบ', 'ครับ'], []), k = c.talkPickCandidate({ thai: 'ซ้อมไหม', more: [{ thai: 'ชอบไหม' }] }, cl, [], [], o); return o.join() === 'ซ้อม' && k.line.thai === 'ชอบไหม' && !c.talkOverused(rl, ['ซ้อม'], ['ซ้อม']).length })())
+T('R3', 'v823: never corrected away from a lesson word', c.talkMicSuspect({ 'ซ่อม': {} }, 'ผมซ่อมที่ไหนครับ', 'ซ้อมครับ', ''))
 ;(async () => {
   const vm = require('vm'), body = src.slice(src.indexOf('function talkUnreachable(e)'), src.indexOf('// Chrome asks before a website may reach'))
   const run = async (fails, reason) => { const x = { calls: 0, AI_ANTHROPIC_LATCH: new Map([['r', 1]]), appSleep: async () => {}, Date }; x.aiForgetOutage = id => x.AI_ANTHROPIC_LATCH.delete(id); vm.createContext(x)

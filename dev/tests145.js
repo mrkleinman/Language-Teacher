@@ -52,13 +52,13 @@ const T = (id, name, pass, detail) => { n++; if (!pass) fails++; out.push((pass 
     if (!t) { ended = true; break }
     c.ev("talkApplyVerdict(__st, __t, { understood: true, used_correctly: __t.words }, __t.words.join(' '))")
   }
-  T('E3', 'the lesson ends (no turn) exactly when every lesson word is heard and said', ended && c.ev('Object.values(__st.progress).every(talkCovered)'))
-  // words that keep failing wait for a Review scene; still no ending
+  T('E3', 'the lesson ends (no turn) when every lesson word is said', ended && c.ev('Object.values(__st.progress).every(talkCovered)'))
+  // v823 (owner: "still neverending"): words that keep failing are let go; the segment ends after 2 answers per word at most
   const st2 = { scenes: J(c.talkNormalisePlan(null, W.focus)), sceneIdx: 0, progress: {}, mistakes: [], log: [] }
   W.focus.forEach(f => { st2.progress[f.thai] = { listened: false, spoken: false, tries: 0 } })
   c.__st2 = st2
-  for (let i = 0; i < 12; i++) c.ev("var __u = talkNextTurn(__st2); __u.line = ''; talkApplyVerdict(__st2, __u, { understood: false }, '')")
-  T('E4', 'a word that keeps failing moves to a Review scene; the lesson does not end', c.ev('talkNextTurn(__st2) !== null && __st2.scenes.some(s => s.review)'))
+  let n4 = 0; while (n4 < 100 && c.ev('talkNextTurn(__st2)')) { n4++; c.ev("var __u = talkNextTurn(__st2); __u.line = ''; __u.free = true; talkApplyVerdict(__st2, __u, { understood: false }, '')") }
+  T('E4', 'words that keep failing are let go: the segment ends after at most 2 answers per word, no Review loop', n4 === W.focus.length * 2 && !c.ev('__st2.scenes.some(s => s.review)'))
   // model calls: tagged T_talk_*, no thinking, the per-lesson limit
   c.mockGeminiGenerate = async () => '{"thai":"คุณชอบข้าวไหม?","english":"Do you like rice?","romanization":"khun chôop khâao mǎi"}'
   const ctx = { runId: 'talk-t', startedAt: '2000-01-01', trackId: 'x', apiKey: 'AIzaTEST', controller: c.aiNewController(), limitUsd: 0.5 }

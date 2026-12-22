@@ -131,6 +131,9 @@ T('R1', 'v823: said words count at once and are not asked again; untried words c
 const rl = ['ซ้อมไหมครับ', 'ดีจังครับ', 'ซ้อมกี่รอบครับ'].map(text => ({ who: 'app', text }))
 T('R2', 'v823: a topic word used twice lately is avoided when another line is there, unless it is the lesson word', (() => { const o = c.talkOverused(rl, ['ซ้อม', 'ชอบ', 'ครับ'], []), k = c.talkPickCandidate({ thai: 'ซ้อมไหม', more: [{ thai: 'ชอบไหม' }] }, cl, [], [], o); return o.join() === 'ซ้อม' && k.line.thai === 'ชอบไหม' && !c.talkOverused(rl, ['ซ้อม'], ['ซ้อม']).length })())
 T('R3', 'v823: never corrected away from a lesson word', c.talkMicSuspect({ 'ซ่อม': {} }, 'ผมซ่อมที่ไหนครับ', 'ซ้อมครับ', ''))
+T('S1', 'v824: "next" / "skip" / ต่อไป move on; a real answer does not', cmd('next') === 'next' && cmd('Next segment please') === 'next' && cmd('skip') === 'next' && cmd('ต่อไปครับ') === 'next' && cmd('วันต่อไปผมซ้อมครับ') === null && cmd('what is next to the bank') === null)
+T('S2', 'v824: hands-free rolls on to words this chat has not had, so it still ends', (() => { const f = 'abcdefghi'.split('').map(thai => ({ thai })), n = c.talkRollWords(f, { session: ['a', 'b'], progress: { a: {}, b: {} }, prior: { c: { spoken: true }, d: { tries: 2 } } }).map(x => x.thai).join(''); return n === 'efghid' && !c.talkRollWords(f, { session: f.map(x => x.thai), progress: {}, prior: {} }).length })())
+T('S3', 'v824: the result of the segment is said aloud', c.talkSegmentSummary({ segNo: 2, segWords: ['a', 'b'], progress: { a: { spoken: true }, b: {} } }) === 'Segment 2 finished. You said 1 of 2 words.')
 ;(async () => {
   const vm = require('vm'), body = src.slice(src.indexOf('function talkUnreachable(e)'), src.indexOf('// Chrome asks before a website may reach'))
   const run = async (fails, reason) => { const x = { calls: 0, AI_ANTHROPIC_LATCH: new Map([['r', 1]]), appSleep: async () => {}, Date }; x.aiForgetOutage = id => x.AI_ANTHROPIC_LATCH.delete(id); vm.createContext(x)

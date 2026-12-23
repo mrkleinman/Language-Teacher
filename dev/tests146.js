@@ -143,6 +143,15 @@ T('S3', 'v824: the result of the segment is said aloud', c.talkSegmentSummary({ 
   T('U3', 'when the AI fails, the meaning still comes', c.talkStuckReply('', L, E, lx).text === 'It means: ' + E)
   T('U5', '"what does that mean" gets the short help too; a question about one thing is answered as asked', ['What does that mean?', "I don't understand", 'explain that please', 'give me another example'].every(c.talkAsksMeaning) && !c.talkAsksMeaning('how do I say tired') && !c.talkAsksMeaning('what does khao mean'))
   T('U4', 'a question of their own gets at most 25 words', /at most 25 words/.test(c.talkHelpPrompt('ก', '', 'why', '', null)) && !/90 words/.test(c.talkHelpPrompt('ก', '', 'why', '', null))) }
+// v828 (owner 23 Dec: "the track is really struggling with me saying supermarket"): the listener writes borrowed words in English letters
+{ const L = c.talkLoanMap([['ซูเปอร์มาร์เก็ต', 'supermarket'], ['กาแฟ', 'coffee'], ['แท็กซี่', 'taxi'], ['ลิฟต์', 'lift / elevator'], ['ข้าว', 'rice'], ['ครู', 'teacher'], ['แผน', 'plan'], ['ชุด', 'set'], ['ไฟ', 'fire'], ['ตาย', 'die']].map(([thai, english]) => ({ thai, english })))
+  const f = t => c.talkFixLoans(t, L), W = 'ซูเปอร์มาร์เก็ต'
+  T('W1', "Leon's two answers count", c.talkSaid(f('ใช่ครับวันนี้ผมไป Supermarket ครับ'), W) && c.talkSaid(f('ผมไป Supermarket หรือสนมครับ'), W) && !c.talkIsEnglish(f('ผมไป Supermarket ครับ')))
+  T('W2', '"super market" in two words, coffee, taxi, and the word alone', f('ไป super market ครับ').includes(W) && f('ดื่ม Coffee ครับ').includes('กาแฟ') && f('นั่ง taxi ครับ').includes('แท็กซี่') && f('Supermarket') === W && f('ขึ้น lift ครับ').includes('ลิฟต์'))
+  T('W3', 'an English word that is not borrowed is never turned into Thai', ['กิน rice ครับ', 'ผมเป็น teacher', 'มี plan ครับ', 'ซื้อ set นี้', 'ไม่ die', 'มี fire'].every(t => f(t) === t))
+  T('W4', 'a question in English stays English', f('what does supermarket mean') === 'what does supermarket mean' && f('next') === 'next')
+  T('W5', 'other Thai spellings of supermarket count', c.talkSaid('ผมไปซุปเปอร์มาร์เก็ตครับ', W) && c.talkSaid('ไปซุปเปอร์มาเก็ต', W) && !c.talkSaid('ไปตลาดครับ', W))
+  T('W6', 'only the microphone is corrected, not typing', /viaRef\.current !== 'typed' && ctxRef\.current \? talkFixLoans/.test(src)) }
 ;(async () => {
   const vm = require('vm'), body = src.slice(src.indexOf('function talkUnreachable(e)'), src.indexOf('// Chrome asks before a website may reach'))
   const run = async (fails, reason) => { const x = { calls: 0, AI_ANTHROPIC_LATCH: new Map([['r', 1]]), appSleep: async () => {}, Date }; x.aiForgetOutage = id => x.AI_ANTHROPIC_LATCH.delete(id); vm.createContext(x)

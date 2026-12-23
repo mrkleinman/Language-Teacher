@@ -19892,7 +19892,45 @@ function talkSaidSound(text, word) {
     for (let L = k.length - 1; L <= k.length + 1; L++) for (let i = 0; i + L <= ans.length; i++) { const w = ans.slice(i, i + L); if (w[0] === k[0] && talkEdit(w, k) <= 1) return true }
     return false })
 }
-function talkSaid(text, word) { if (TALK_L.said) return TALK_L.said(text, word); const flat = String(text || '').replace(TALK_PUNCT_RX, ''); return talkForms(word).some(f => flat.includes(f)) }
+function talkSaid(text, word) { if (TALK_L.said) return TALK_L.said(text, word); const flat = String(text || '').replace(TALK_PUNCT_RX, ''); return talkForms(word).some(f => flat.includes(f) || (/ซูเปอร์|ซุปเปอร์|ซุปเปอ|ซูเปอ/.test(f) && talkSuper(flat).includes(talkSuper(f)))) }
+const talkSuper = t => String(t).replace(/ซุปเปอร์|ซูเปอร์|ซุปเปอ(?!ร)|ซูเปอ(?!ร)/g, 'ซูเปอร์').replace(/มาร์เก็ต|มาเก็ต|มาร์เกต|มาเก็ท|มาร์เก็ท/g, 'มาร์เก็ต')
+// v828 (owner 23 Dec: "the track is really struggling with me saying supermarket"): the phone's Thai listener writes a borrowed word in English letters ("ผมไป Supermarket ครับ"),
+// so the Thai word was never found. A run of English letters that is the word's own English meaning AND sounds like it (same consonants) is put back into Thai.
+// ข้าว "rice" or หมอ "doctor" do not sound like their English, so an English word used on purpose is never credited as the Thai one.
+const TALK_LOAN_TH = { 'กขฃคฅฆ': 'K', 'จฉชฌซศษส': 'S', 'ฎฏฐฑฒดตถทธ': 'T', 'บปผฝพฟภ': 'P', 'ณนง': 'N', 'ม': 'M' }
+const TALK_LOAN_TH_MAP = Object.entries(TALK_LOAN_TH).reduce((m, [k, v]) => { for (const ch of k) m[ch] = v; return m }, {})
+const talkLoanTh = t => String(t || '').replace(/[ก-ฮ][ิุ]?์/g, '').replace(/[^ก-ฮ]/g, '').split('').map(ch => TALK_LOAN_TH_MAP[ch] || '').join('').replace(/(.)\1+/g, '$1')
+const talkLoanEn = t => String(t || '').toLowerCase().replace(/[^a-z]/g, '').replace(/tion/g, 'sn').replace(/ph/g, 'p').replace(/th/g, 't').replace(/ch|sh|tch/g, 's').replace(/ck/g, 'k').replace(/x/g, 'ks').replace(/c(?=[eiy])/g, 's').replace(/ge\b/g, 's')
+  .split('').map(ch => ({ k: 'K', c: 'K', q: 'K', g: 'K', s: 'S', z: 'S', j: 'S', d: 'T', t: 'T', p: 'P', b: 'P', f: 'P', m: 'M', n: 'N' })[ch] || '').join('').replace(/(.)\1+/g, '$1')
+const talkGlosses = en => String(en || '').split(/[\/,;()|]/).map(x => x.toLowerCase().replace(/^\s*(a|an|the|to)\s+/, '').replace(/[^a-z]/g, '')).filter(x => x.length > 1)
+// short words need more proof than two consonants: a loan spelling mark (์ ๊ ๋ ็), or this list
+const TALK_LOAN_SHORT = new Set('coffee sofa menu team theme baht file cake gas bus tv cheese beer bar pizza soda bonus email game gram zoo jeans'.split(' '))
+const TALK_LOAN_NOT = new Set('last most wait set shirt keep station channel chop canal gratitude obstacle generous sincere requirement population abstract diagnosis together someone lifestyle castle favourite spicy swap surely mosque permit notify faint warmup alternative reconcile'.split(' '))
+// borrowed words whose English meaning in the list is worded differently, or whose spelling hides the sound
+const TALK_LOAN_KNOWN = 'lift:ลิฟต์ link:ลิงก์ line:ไลน์ server:เซิร์ฟเวอร์ software:ซอฟต์แวร์ website:เว็บไซต์ download:ดาวน์โหลด buffet:บุฟเฟต์ serve:เสิร์ฟ post:โพสต์ share:แชร์ jeans:กางเกงยีนส์ mouse:เมาส์ furniture:เฟอร์นิเจอร์ switch:สวิตช์ sure:ชัวร์ over:เวอร์ air:แอร์ tour:ทัวร์ checkout:เช็กเอาต์ warmup:วอร์มอัพ guesthouse:เกสต์เฮาส์ champ:แชมป์ promptpay:พร้อมเพย์ mk:เอ็มเค bts:บีทีเอส'.split(' ').map(x => x.split(':'))
+function talkIsLoan(thai, gloss) {
+  if (TALK_LOAN_NOT.has(gloss)) return false
+  const a = talkLoanTh(thai), b = talkLoanEn(gloss); if (!a || !b) return false
+  if (TALK_LOAN_SHORT.has(gloss)) return a.endsWith(b) || talkEdit(a, b) <= 1
+  if (b.length >= 4) return talkEdit(a, b) <= 1 || a.endsWith(b)
+  return b.length === 3 ? a === b || (a.endsWith(b) && /[์๊๋็]/.test(thai)) : a === b && /[์๊๋็]/.test(thai)
+}
+function talkLoanMap(words) {   // English letters → the borrowed Thai word
+  const m = new Map(); (words || []).forEach(w => talkForms(w && w.thai).forEach(f => talkGlosses(w.english).forEach(g => { if (!m.has(g) && talkIsLoan(f, g)) m.set(g, f) })))
+  const have = new Set([].concat(...(words || []).map(w => talkForms(w && w.thai)))); TALK_LOAN_KNOWN.forEach(([en, th]) => { if (have.has(th)) m.set(en, th) }); return m
+}
+function talkFixLoans(text, loans) {   // longest run of English words first ("super market")
+  if (!loans || !loans.size || !/[A-Za-z]/.test(String(text || ''))) return text
+  const whole = loans.get(String(text).toLowerCase().replace(/[^a-z]/g, ''))
+  if (!new RegExp('[' + (TALK_L.script || '฀-๿') + ']').test(text)) return whole || text   // an English sentence ("what does supermarket mean") stays English; the one word alone is the word
+  return String(text || '').replace(/[A-Za-z][A-Za-z'’\-]*(?:\s+[A-Za-z][A-Za-z'’\-]*)*/g, run => {
+    const ws = run.split(/\s+/), out = []
+    for (let i = 0; i < ws.length;) { let k = Math.min(3, ws.length - i), hit = null
+      for (; k > 0; k--) { hit = loans.get(ws.slice(i, i + k).join('').toLowerCase().replace(/[^a-z]/g, '')); if (hit) break }
+      out.push(hit || ws[i]); i += hit ? k : 1 }
+    return out.join(' ')
+  })
+}
 // lesson words from a track + the learner's words: focus (the track's targets the learner has met, overdue first), held back
 // ('new' words), approved (every non-new usable word: what the app's line may use)
 function talkLessonWords(track, vocab) {
@@ -20414,6 +20452,7 @@ const TALK_PACKS = {
       const m = x => x && { ...x, thai: x.japanese || x.thai }, t = track || {}
       return { vocab: w, track: { ...t, keywords: (t.keywords || []).map(m), framingWords: (t.framingWords || []).map(m), pairs: (t.pairs || []).map(m) } }
     },
+    loans(ws) { const m = new Map(); ws.forEach(w => talkJaForms(w.thai).filter(f => /^[゠-ヿ]+$/.test(f)).forEach(f => talkGlosses(w.english).forEach(g => m.set(g, f)))); return m },   // a word written in katakana is a borrowed word
     personas: TALK_JA_PERSONAS, openers: TALK_JA_OPENERS, grammar: TALK_JA_BASE.map(w => w.japanese),
     grammarText: TALK_JA_BASE.map(w => w.japanese).join(' ') + ' and particles, endings and numbers',
     forms: talkJaForms, said: talkJaSaid, saidLoose: talkJaSaidLoose, saidSound: talkJaSaidSound, check: talkJaCheck, roman: talkJaRoman, finish: talkJaFinish,
@@ -20484,6 +20523,8 @@ const TALK_PACKS = {
     ask: '"你今天忙吗？" → "很忙"', speak: '"你昨天做什么了？" so they answer with the word', script_: 'SIMPLIFIED CHINESE CHARACTERS', example: '吃 [chī]',
     helpRule: ' Never say whether their tones or pronunciation were right or wrong: you only see text.' } }
 let TALK_L = TALK_PACKS.th
+// v828: Mandarin talk practice is built but its button stays hidden until the owner's first real Japanese chat has been checked ('tt-talk-zh' = 'on' shows it for a test)
+function TALK_ZH_READY() { try { return localStorage.getItem('tt-talk-zh') === 'on' } catch (e) { return false } }
 // the turn request for every language but Thai (whose wording is tuned and stays as it was)
 function talkTurnPromptFor(L, ctx, st, turn, last, retry) {
   const sc = st.scenes[turn.scene], P = ctx.persona || talkPickPersona(ctx.male, 0), N = L.name
@@ -20580,7 +20621,7 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
   function newCtx(persona) {
     const lex = talkLexicon(words.approved.concat([{ thai: persona.name }]))
     return { runId: 'talk-' + Date.now(), startedAt: new Date().toISOString(), trackId: talkTrackKey(track), apiKey, controller: aiNewController(),
-      limitUsd: TALK.limitUsd, focus: words.focus, lex, male, reg: talkRegister(track), persona,
+      limitUsd: TALK.limitUsd, focus: words.focus, lex, loans: TALK_L.id === 'th' ? talkLoanMap(words.focus.concat(words.approved)) : TALK_L.loans ? TALK_L.loans(words.focus.concat(words.approved)) : null, male, reg: talkRegister(track), persona,
       approvedWords: words.approved.map(a => a.thai), approvedText: words.approved.map(a => a.thai).join(' ') + ' ' + (TALK_L.grammarText || TALK_GRAMMAR_TH.join(' ')) }
   }
   async function start(resume) {
@@ -20711,7 +20752,7 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
   }
   const sayingTarget = a => TALK_L.id !== 'th' && !!(stRef.current && stRef.current.turn && stRef.current.turn.words.some(w => talkSaid(a, w)))   // the asked word itself (次, もう一度) is an answer, not a command
   async function send(override) {
-    const a = String(override != null ? override : answer).trim(); if (!a || !stRef.current || phaseRef.current !== 'talking') return
+    const said = String(override != null ? override : answer).trim(), a = viaRef.current !== 'typed' && ctxRef.current ? talkFixLoans(said, ctxRef.current.loans) : said; if (!a || !stRef.current || phaseRef.current !== 'talking') return
     hfClear(); hf.current.sending = true; try { recRef.current && recRef.current.abort() } catch (e) {}
     const thReq = talkIsEnglish(a) ? null : talkThaiRequest(a)
     if (thReq && !sayingTarget(a)) {   // a Thai request ("I don't understand", "say it again"): help in English or the line again, slower; never judged
@@ -69256,7 +69297,7 @@ function MandarinTeacher({ lang, onSetLang }) {
             onStartTrack={() => { setTrackMode('daily'); setNotice(''); setView('generate') }}
             onOpenTrack={t => { if (isListeningTrack(t)) { setListeningOpen(t); setListeningKey(k => k + 1); setView('listening-track'); return }
               setActiveTrack(t); setPlayerResumeCompleted(false); setView('player') }}
-            onTalk={t => { setTalkTrack(t); setView('talk') }}
+            onTalk={TALK_ZH_READY() ? t => { setTalkTrack(t); setView('talk') } : null}
             onDeleteTrack={onDeleteTrack} />
         )}
         {view === 'talk' && talkTrack && <ErrorBoundary><TalkPractice lang="zh" track={talkTrack} vocab={vocab} apiKey={cred.geminiKey} onBack={() => { setTalkTrack(null); setView('dashboard') }} /></ErrorBoundary>}

@@ -19721,11 +19721,23 @@ function talkSplitScripts(text) {
   if (at < t.length) out.push({ th: false, text: t.slice(at) })
   return out.map(x => ({ th: x.th, text: x.text.replace(/\s+/g, ' ').trim() })).filter(x => x.text && (x.th || /[A-Za-z0-9฀-๿]/.test(x.text)))
 }
-function talkBrowserSay(text, lang, rate) {
+// v829 (owner, 23 Dec): on an Android phone the conversation speaks with the phone's own voices, except the Thai man (Android has no Thai man), who
+// keeps the Microsoft voice. Conversation practice only: tracks and word cards are unchanged. Chrome on Android can only ask for a language, never
+// for one voice of it, so the voice itself is the one chosen in the phone's text-to-speech settings.
+function talkOnAndroid() { try { return /Android/i.test(navigator.userAgent || '') } catch (e) { return false } }
+function talkPhoneVoice(male) { return talkOnAndroid() && !(TALK_L.id === 'th' && male !== false) }
+// true = spoken (or stopped on purpose), false = no sound. On Android a missing voice can stay silent without any event, so there is a time limit:
+// hands-free must never wait for ever.
+function talkBrowserSay(text, lang, rate, onStart) {
   return new Promise(resolve => {
-    try { if (!window.speechSynthesis) return resolve(false)
+    let timer = null, over = false
+    const end = ok => { if (over) return; over = true; clearTimeout(timer); resolve(ok) }
+    try { if (!window.speechSynthesis) return end(false)
       const u = new SpeechSynthesisUtterance(text); u.lang = lang; u.rate = rate
-      u.onend = () => resolve(true); u.onerror = () => resolve(false); window.speechSynthesis.speak(u) } catch (e) { resolve(false) }
+      u.onstart = () => { if (over) return; if (onStart) onStart(); if (talkOnAndroid()) { clearTimeout(timer); timer = setTimeout(() => { end(true); try { window.speechSynthesis.cancel() } catch (e) {} }, 8000 + String(text).length * 300 / (rate || 1)) } }
+      u.onend = () => end(true); u.onerror = e => end(/cancel|interrupt/.test(String((e && e.error) || '')))
+      if (talkOnAndroid()) timer = setTimeout(() => { end(false); try { window.speechSynthesis.cancel() } catch (e) {} }, 5000)
+      window.speechSynthesis.speak(u) } catch (e) { end(false) }
   })
 }
 function talkPlayClip(clip, stopRef) {
@@ -19736,12 +19748,17 @@ async function talkSayEnglish(text, stopRef) {
   if (!parts.length || (stopRef && stopRef.current)) return false
   const male = TALK_VOICE_NOW.male, rate = talkRateNow()
   // fetch every part at once, play each as soon as it and the parts before it are ready
-  const clips = msTtsReady() ? parts.map(p => p.th ? msTtsSynthesize(p.text, TALK_L.tts, male, rate) : msTtsSynthesize(p.text, 'en', male, 1, male ? TALK_EN_VOICES.male : TALK_EN_VOICES.female)) : parts.map(() => Promise.resolve(null))
+  const phone = p => p.th ? talkPhoneVoice(male) : talkOnAndroid()   // v829
+  const server = p => p.th ? msTtsSynthesize(p.text, TALK_L.tts, male, rate) : msTtsSynthesize(p.text, 'en', male, 1, male ? TALK_EN_VOICES.male : TALK_EN_VOICES.female)
+  const clips = parts.map(p => msTtsReady() && !phone(p) ? server(p) : Promise.resolve(null))
   for (let i = 0; i < parts.length; i++) {
     if (stopRef && stopRef.current) break
     const clip = await clips[i]
     if (clip && clip.audioContent) await talkPlayClip(clip, stopRef)
-    else await talkBrowserSay(parts[i].text, parts[i].th ? TALK_L.bcp : 'en-US', parts[i].th ? rate : 1)
+    else {
+      const ok = await talkBrowserSay(parts[i].text, parts[i].th ? TALK_L.bcp : 'en-US', parts[i].th ? rate : 1)
+      if (!ok && phone(parts[i]) && msTtsReady() && !(stopRef && stopRef.current)) { const c = await server(parts[i]); if (c && c.audioContent && !(stopRef && stopRef.current)) await talkPlayClip(c, stopRef) }
+    }
   }
   return true
 }
@@ -20184,6 +20201,13 @@ function talkSpeak(text, male, rate, stopRef, onStart) {
   let started = false; const start = () => { if (!started) { started = true; try { onStart && onStart() } catch (e) {} } }
   return new Promise(async resolve => {
     if (!clean) return resolve(false)
+    let silent = false
+    if (talkPhoneVoice(male)) {   // v829: the phone's own voice first; the server voice only when the phone gave no sound
+      try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}
+      if (await talkBrowserSay(clean, TALK_L.bcp, rate, start)) return resolve(true)
+      if (stopRef && stopRef.current) return resolve(true)
+      silent = true
+    }
     if (msTtsReady()) {
       const jobs = phrases.map(p => msTtsSynthesize(p, TALK_L.tts, male, rate))
       const first = await jobs[0]
@@ -20197,7 +20221,7 @@ function talkSpeak(text, male, rate, stopRef, onStart) {
           else await talkBrowserSay(phrases[i], TALK_L.bcp, rate)   // never skip part of a sentence silently
           if (i < jobs.length - 1) await appSleep(TALK.phraseGapMs)
         }
-        return resolve(true)
+        return resolve(silent ? 'server' : true)
       }
     }
     try {
@@ -20738,7 +20762,7 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
       setPhase('talking'); setShowEn(false); rerender()
       if (hfRef.current) await hfSayNotes()
       const tv = Date.now()
-      talkSpeak(turn.line, ctx.male, talkRateNow(), stopRef, () => { const vs = (Date.now() - tv) / 1000; s.voiceTimings = s.voiceTimings || []; s.voiceTimings.push(vs); if (vs > 3) talkEvent(s, 'slow', 'the voice took ' + vs.toFixed(1) + ' s to start') }).then(r => { if (r === 'browser') talkEvent(s, 'voice', 'the server voice gave no audio: the phone voice spoke instead'); hfListen() })
+      talkSpeak(turn.line, ctx.male, talkRateNow(), stopRef, () => { const vs = (Date.now() - tv) / 1000; s.voiceTimings = s.voiceTimings || []; s.voiceTimings.push(vs); if (vs > 3) talkEvent(s, 'slow', 'the voice took ' + vs.toFixed(1) + ' s to start') }).then(r => { if (r === 'browser') talkEvent(s, 'voice', 'the server voice gave no audio: the phone voice spoke instead'); if (r === 'server') talkEvent(s, 'voice', 'the phone voice gave no sound: the Microsoft voice spoke instead'); hfListen() })
       return
     }
     setError('The AI could not write an approved line for the next words. Press Send again to retry, or Stop for the report.'); setPhase('talking'); hfAfterError(answerText)
@@ -20930,7 +20954,8 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
       {!words.focus.length && <div style={{ color: '#ef4444', fontSize: 13 }}>This track has no lesson words you have met yet.</div>}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>Voice:
         {[['Man', true], ['Woman', false]].map(([l, m]) => <button key={l} style={{ ...btn, padding: '6px 10px', borderColor: male === m ? 'var(--gold)' : 'var(--border)' }} onClick={() => { setMale(m); try { localStorage.setItem('tt-talk-voice', m ? 'male' : 'female') } catch (e) {} }}>{l}</button>)}
-        {!msTtsReady() && <span style={{ color: 'var(--muted)', fontSize: 11 }}>(phone voice: set your server in Settings → Online copy for the Microsoft voice)</span>}
+        {talkOnAndroid() && (msTtsReady() || talkPhoneVoice(male)) ? <span style={{ color: 'var(--muted)', fontSize: 11 }}>{!talkPhoneVoice(male) ? 'Microsoft voice' : TALK_L.id === 'th' ? 'Your phone\'s voice' : 'Your phone\'s voice, the same for both. To change it: phone Settings → Text-to-speech.'}</span>
+          : !msTtsReady() && <span style={{ color: 'var(--muted)', fontSize: 11 }}>(phone voice: set your server in Settings → Online copy for the Microsoft voice)</span>}
       </div>
       <div style={{ fontSize: 13 }}>Voice speed {rateBar}</div>
       {!SRX && <div style={{ fontSize: 12, color: 'var(--muted)' }}>This browser has no {TALK_L.name} speech recognition: type your answers.</div>}

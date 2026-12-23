@@ -134,6 +134,15 @@ T('R3', 'v823: never corrected away from a lesson word', c.talkMicSuspect({ 'ซ
 T('S1', 'v824: "next" / "skip" / ต่อไป move on; a real answer does not', cmd('next') === 'next' && cmd('Next segment please') === 'next' && cmd('skip') === 'next' && cmd('ต่อไปครับ') === 'next' && cmd('วันต่อไปผมซ้อมครับ') === null && cmd('what is next to the bank') === null)
 T('S2', 'v824: hands-free rolls on to words this chat has not had, so it still ends', (() => { const f = 'abcdefghi'.split('').map(thai => ({ thai })), n = c.talkRollWords(f, { session: ['a', 'b'], progress: { a: {}, b: {} }, prior: { c: { spoken: true }, d: { tries: 2 } } }).map(x => x.thai).join(''); return n === 'efghid' && !c.talkRollWords(f, { session: f.map(x => x.thai), progress: {}, prior: {} }).length })())
 T('S3', 'v824: the result of the segment is said aloud', c.talkSegmentSummary({ segNo: 2, segWords: ['a', 'b'], progress: { a: { spoken: true }, b: {} } }) === 'Segment 2 finished. You said 1 of 2 words.')
+// v826 (owner 23 Dec): "I don't understand" is answered in three short parts
+{ const lx = c.talkLexicon([{ thai: 'กิน' }, { thai: 'ยา' }, { thai: 'แล้ว' }, { thai: 'หรือยัง' }]), L = 'ยาดีไหมครับ ทานแล้วหรือยัง', E = 'Is the medicine good? Have you taken it?'
+  const j = (o) => JSON.stringify(Object.assign({ meaning: 'm', simpler: 'กินยาแล้วหรือยังครับ', simpler_roman: 'gin yaa', answer: 'กินแล้วครับ', answer_roman: 'gin laeo khrap', answer_en: 'I have taken it' }, o))
+  const r = c.talkStuckReply(j({}), L, E, lx)
+  T('U1', 'help = meaning, an answer to copy, a simpler way to say it; short', r.text.split('\n').length === 3 && /^It means: Is the medicine good/.test(r.text) && /You can say: กินแล้วครับ \[gin laeo khrap\]/.test(r.text) && /Simpler: กินยาแล้วหรือยังครับ/.test(r.text) && r.simpler && c.talkStripRoman(r.text).split(/\s+/).length < 30, r)
+  T('U2', 'a simpler line with an unlearnt word, or the same line again, is left out', !c.talkStuckReply(j({ simpler: 'รับประทานยา' }), L, E, lx).simpler && !c.talkStuckReply(j({ simpler: L }), L, E, lx).simpler)
+  T('U3', 'when the AI fails, the meaning still comes', c.talkStuckReply('', L, E, lx).text === 'It means: ' + E)
+  T('U5', '"what does that mean" gets the short help too; a question about one thing is answered as asked', ['What does that mean?', "I don't understand", 'explain that please', 'give me another example'].every(c.talkAsksMeaning) && !c.talkAsksMeaning('how do I say tired') && !c.talkAsksMeaning('what does khao mean'))
+  T('U4', 'a question of their own gets at most 25 words', /at most 25 words/.test(c.talkHelpPrompt('ก', '', 'why', '', null)) && !/90 words/.test(c.talkHelpPrompt('ก', '', 'why', '', null))) }
 ;(async () => {
   const vm = require('vm'), body = src.slice(src.indexOf('function talkUnreachable(e)'), src.indexOf('// Chrome asks before a website may reach'))
   const run = async (fails, reason) => { const x = { calls: 0, AI_ANTHROPIC_LATCH: new Map([['r', 1]]), appSleep: async () => {}, Date }; x.aiForgetOutage = id => x.AI_ANTHROPIC_LATCH.delete(id); vm.createContext(x)

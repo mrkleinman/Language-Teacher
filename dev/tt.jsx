@@ -20108,11 +20108,33 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
 }
 function talkHelpPrompt(line, english, question, history, persona) {
   return (persona ? 'You are ' + persona.about + ' You are chatting with a friend who is learning ' + TALK_L.name + ', and they just asked you something in English. Answer like that friend: warm, natural, a little personal, never like a help page or a robot. ' : 'You are a friendly ' + TALK_L.name + ' teacher. ') +
-    'Answer in ENGLISH, briefly (at most 90 words), as you would say it aloud. The learner is in a spoken ' + TALK_L.name + ' practice conversation (speech recognition: words may be slightly off).\n' +
+    'Answer in ENGLISH, in ONE or TWO short sentences (at most 25 words in all, one example at most), as you would say it aloud: no greeting, no praise, no recap, no question back. The learner is in a spoken ' + TALK_L.name + ' practice conversation (speech recognition: words may be slightly off).\n' +
     (history ? 'The conversation so far:\n' + history + '\n' : '') +
     'The last ' + TALK_L.name + ' line was: ' + line + (english ? ' (' + english + ')' : '') + '\n' +
     (question ? 'Their question: ' + question + '\n' : 'Explain what it means, word by word, and how they could answer.\n') +
     'Speak to them directly as "you" (never "the learner"). Answer exactly what they asked. Write every ' + TALK_L.name + ' word or example in ' + (TALK_L.script_ || 'THAI SCRIPT') + ', and put its romanization in square brackets right after it, e.g. ' + (TALK_L.example || 'ข้าว [khâao]') + ' (the app reads the ' + TALK_L.name + ' script aloud with a ' + TALK_L.name + ' voice, shows the romanization but does not read it, and reads English with an English voice). Plain text, no markdown, no lists.'
+}
+// v826 (owner 23 Dec: "so much talking wastes a lot of time … give me an alternate example"): "I don't understand" gets three short parts and nothing else:
+// what the line means, an answer to copy, and the same thing said a simpler way. The code builds the sentence, so it cannot grow.
+function talkAsksMeaning(text) { return /^(sorry )?(i (don'?t|do not|didn'?t|did not) (understand|get|catch)( (it|that|this|you|what you said))?|what (does|did) (that|it|this|you) (mean|say)|what'?s that( mean)?|(can you |please )?(explain|translate)( (it|that|this))?|(give me )?(an? )?(another|simpler|easier|alternate|alternative) (example|way|one)|(say it )?simpler|help( me)?)( please)?$/.test(String(text || '').toLowerCase().replace(/[.?!,]/g, ' ').replace(/\s+/g, ' ').trim()) }
+function talkStuckPrompt(line, english, word, approvedText, style) {
+  return 'A beginner in ' + TALK_L.name + ' did not understand this line from their chat partner: ' + line + (english ? ' (' + english + ')' : '') + '\n' +
+    (word ? 'The word they are practising: ' + word + ' (use it in "answer" if it fits).\n' : '') +
+    'Use ONLY these ' + TALK_L.name + ' words, plus particles, endings and numbers: ' + approvedText + '\n' +
+    'Style: ' + style + '\n' +
+    'Return JSON only: {"meaning":"what the line means, in plain English, at most 12 words","simpler":"the same line said a SIMPLER, DIFFERENT way in ' + TALK_L.name + ' script: at most 5 words, the most basic words","simpler_roman":"its romanization","answer":"one short natural answer the learner could say, in ' + TALK_L.name + ' script, at most 5 words","answer_roman":"its romanization","answer_en":"the answer in English"}'
+}
+function talkStuckReply(raw, line, english, lex) {
+  const o = talkParseJson(raw) || {}, flat = x => String(x || '').replace(/[\s.?!,、。？！]/g, '')
+  const fix = (t, roman) => { t = String(t || '').trim(); if (!t) return null
+    if (TALK_L.finish) { const f = TALK_L.finish({ line: t }); return { text: f.thai, roman: f.romanization } }
+    return { text: t, roman: String(roman || '').trim() } }
+  const show = x => x.text + (x.roman ? ' [' + x.roman.replace(/[\[\]]/g, '') + ']' : '')
+  let simpler = fix(o.simpler, o.simpler_roman), answer = fix(o.answer, o.answer_roman)
+  if (simpler && (flat(simpler.text) === flat(line) || !talkCheckFree({ thai: simpler.text }, lex).ok)) simpler = null   // the same words again, or a word not learnt yet, is no help
+  if (answer && (!talkForms(answer.text).length || answer.text.length > 60)) answer = null
+  const meaning = String(english || o.meaning || '').trim().split(/\s+/).slice(0, 16).join(' ')
+  return { text: [meaning && 'It means: ' + meaning, answer && 'You can say: ' + show(answer) + (o.answer_en ? ', ' + String(o.answer_en).trim().slice(0, 60) : ''), simpler && 'Simpler: ' + show(simpler)].filter(Boolean).join('\n'), simpler: !!simpler }
 }
 // the app's voice for a line: word groups (Thai spaces) one by one with short pauses; Microsoft voice when the server is set, else the browser voice
 function talkSpeak(text, male, rate, stopRef, onStart) {
@@ -20581,7 +20603,7 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
       setAnswer(''); answerRef.current = ''; setError('')
       stRef.current.log.push({ who: 'you', text: a }); rerender()
       if (thReq === 'repeat') return hfRepeat()
-      return askHelp(true, 'I said in ' + TALK_L.name + ': "' + a + '" (I did not understand your last line). Explain it simply.')
+      return askHelp(true, 'I said in ' + TALK_L.name + ': "' + a + '" (I did not understand your last line). Explain it simply.', true)
     }
     if (talkIsEnglish(a)) {   // English: a question or request for the teacher, answered in English; the Thai line then comes again
       setAnswer(''); answerRef.current = ''; setError('')
@@ -20589,7 +20611,7 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
       if (cmd === 'stop') return finish(false)
       if (cmd === 'next') return skipSegment()
       if (cmd === 'repeat') { stRef.current.log.push({ who: 'you', text: a }); rerender(); return hfRepeat() }
-      if (talkEnglishIsRequest(a)) { stRef.current.log.push({ who: 'you', text: a }); rerender(); return askHelp(true, a) }
+      if (talkEnglishIsRequest(a)) { stRef.current.log.push({ who: 'you', text: a }); rerender(); return askHelp(true, a, talkAsksMeaning(a)) }
       // an English ANSWER: it can show they understood (heard), never that they said the Thai word
     }
     stRef.current.log.push({ who: 'you', text: a, via: viaRef.current === 'typed' ? undefined : viaRef.current }); viaRef.current = 'typed'; setAnswer(''); setError('')
@@ -20698,17 +20720,22 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
     try { window.speechSynthesis && window.speechSynthesis.cancel() } catch (e) {}
     setListening(true); r.start()
   }
-  async function askHelp(spoken, question) {
+  async function askHelp(spoken, question, stuck) {
     const s = stRef.current, t = s && s.turn; if (!t) return
     setHelp('…')
     const q = question || (answer.trim() && talkIsEnglish(answer) ? answer.trim() : '')
     const hist = s.log.filter(e => e.who === 'app' || e.who === 'you').slice(-6).map(e => (e.who === 'app' ? 'APP: ' : 'LEARNER: ') + e.text).join('\n')
-    let h
-    try { h = String(await talkAsk(ctxRef.current, 'T_talk_help', talkHelpPrompt(t.line, t.english, q, hist, s.persona), 400, 0.5)).trim() }
+    let h, again = true
+    const ctx = ctxRef.current
+    try {
+      if (stuck || !q) { let raw = ''; try { raw = await talkAsk(ctx, 'T_talk_help', talkStuckPrompt(t.line, t.english, t.words && t.words[0], ctx.approvedText, TALK_L.style ? TALK_L.style(ctx) : (ctx.reg.polite ? 'polite, ending with ' + (ctx.male ? 'ครับ' : 'ค่ะ / คะ') : 'casual') + '; the learner answers as themselves'), 220, 0.4) } catch (e) { if (e.talkLimit || !t.english) throw e }
+        const r = talkStuckReply(raw, t.line, t.english, ctx.lex); h = r.text || 'Help is not available right now.'; again = !r.simpler }   // the simpler line was just heard: the old one is not played again
+      else h = String(await talkAsk(ctx, 'T_talk_help', talkHelpPrompt(t.line, t.english, q, hist, s.persona), 160, 0.5)).trim()
+    }
     catch (e) { h = e.talkLimit ? 'The lesson cost limit was reached.' : 'Help is not available right now.' }
     if (q) { s.asked = s.asked || []; s.asked.push({ q, a: h.slice(0, 400), line: t.line }) }
     setHelp(''); s.log.push({ who: 'teacher', text: h }); rerender()
-    if (spoken || hfRef.current) { await talkSayEnglish(h, stopRef); await talkSpeak(t.line, ctxRef.current.male, talkRepeatRate(), stopRef); hfListen() }
+    if (spoken || hfRef.current) { await talkSayEnglish(h, stopRef); if (again) await talkSpeak(t.line, ctxRef.current.male, talkRepeatRate(), stopRef); hfListen() }
   }
   async function finish(done) {
     stopRef.current = true; hfClear(); try { recRef.current && recRef.current.abort() } catch (e) {}; hfUnlock(); setListening(false)
@@ -20800,7 +20827,7 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
       <div style={{ display: 'flex', gap: 6 }}>
         <button style={btn} disabled={!turn} onClick={repeatBtn} title="Repeat, slower">🔁</button>
         <button style={btn} disabled={!turn} onClick={() => setShowEn(v => !v)} title="Show romanization and English">Aa</button>
-        <button style={btn} disabled={!turn} onClick={askHelp} title="Help in English">❓</button>
+        <button style={btn} disabled={!turn} onClick={() => askHelp()} title="Help in English">❓</button>
         <button style={btn} disabled={!st} onClick={() => { const t = answer.trim(); if (!t) { setError('Type what went wrong in the answer box, then press 🐞.'); return } talkEvent(stRef.current, 'learner_report', t); stRef.current.log.push({ who: 'note', text: '🐞 noted: ' + t }); setAnswer(''); setError(''); rerender() }} title="Report a problem: type it in the box, then press this">🐞</button>
       </div>
       <div style={{ display: 'flex', gap: 6 }}>

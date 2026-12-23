@@ -54,8 +54,8 @@ const parts = c.talkSplitScripts('It means "rice": ข้าว, as in กิน
 T('F1', 'an explanation is split by script, in order: English parts for the English voice, Thai script for the Thai voice',
   parts.map(x => x.th ? 'T' : 'E').join('') === 'ETETE' && parts[1].text === 'ข้าว' && parts[3].text === 'กินข้าว ไหม')
 T('F2', 'English parts use an English Microsoft voice that matches the partner; Thai parts the Thai voice at the learner\'s speed',
-  /TALK_EN_VOICES = \{ male: 'en-US-AndrewNeural', female: 'en-US-AvaNeural' \}/.test(src) && /p\.th \? msTtsSynthesize\(p\.text, 'th', male, rate\)/.test(src))
-T('F3', 'a Thai line plays phrase by phrase (split only at its own spaces, never between words), all fetched at once, with a short even gap', /phrases\.map\(p => msTtsSynthesize\(p, 'th', male, rate\)\)/.test(src) && /phraseGapMs: 180/.test(src))
+  /TALK_EN_VOICES = \{ male: 'en-US-AndrewNeural', female: 'en-US-AvaNeural' \}/.test(src) && /p\.th \? msTtsSynthesize\(p\.text, TALK_L\.tts, male, rate\)/.test(src) && c.ev('TALK_L.tts') === 'th')
+T('F3', 'a Thai line plays phrase by phrase (split only at its own spaces, never between words), all fetched at once, with a short even gap', /phrases\.map\(p => msTtsSynthesize\(p, TALK_L\.tts, male, rate\)\)/.test(src) && /phraseGapMs: 180/.test(src))
 c.ev('TALK_VOICE_NOW.rate = 1.1')
 T('F4', 'the speed slider: 0.5x to 1.3x, remembered; "again" is a little slower', c.talkRateNow() === 1.1 && Math.abs(c.talkRepeatRate() - 0.88) < 1e-9 && /const TALK_RATE_KEY = 'tt-talk-rate'/.test(src) && /type="range" min="0.5" max="1.3"/.test(src))
 c.ev('TALK_VOICE_NOW.rate = 9')

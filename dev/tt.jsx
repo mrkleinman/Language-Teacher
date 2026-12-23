@@ -19721,11 +19721,11 @@ function talkSplitScripts(text) {
   if (at < t.length) out.push({ th: false, text: t.slice(at) })
   return out.map(x => ({ th: x.th, text: x.text.replace(/\s+/g, ' ').trim() })).filter(x => x.text && (x.th || /[A-Za-z0-9฀-๿]/.test(x.text)))
 }
-// v829 (owner, 23 Dec): on an Android phone the conversation speaks with the phone's own voices, except the Thai man (Android has no Thai man), who
-// keeps the Microsoft voice. Conversation practice only: tracks and word cards are unchanged. Chrome on Android can only ask for a language, never
+// v829 (owner, 23 Dec): on an Android phone the conversation speaks with the phone's own voices, except the man, who keeps the Microsoft voice
+// (v830: in every language; the owner chose Man in Japanese and heard the phone's woman). Conversation practice only: tracks and word cards are unchanged. Chrome on Android can only ask for a language, never
 // for one voice of it, so the voice itself is the one chosen in the phone's text-to-speech settings.
 function talkOnAndroid() { try { return /Android/i.test(navigator.userAgent || '') } catch (e) { return false } }
-function talkPhoneVoice(male) { return talkOnAndroid() && !(TALK_L.id === 'th' && male !== false) }
+function talkPhoneVoice(male) { return talkOnAndroid() && male === false }
 // true = spoken (or stopped on purpose), false = no sound. On Android a missing voice can stay silent without any event, so there is a time limit:
 // hands-free must never wait for ever.
 function talkBrowserSay(text, lang, rate, onStart) {
@@ -20954,7 +20954,7 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
       {!words.focus.length && <div style={{ color: '#ef4444', fontSize: 13 }}>This track has no lesson words you have met yet.</div>}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>Voice:
         {[['Man', true], ['Woman', false]].map(([l, m]) => <button key={l} style={{ ...btn, padding: '6px 10px', borderColor: male === m ? 'var(--gold)' : 'var(--border)' }} onClick={() => { setMale(m); try { localStorage.setItem('tt-talk-voice', m ? 'male' : 'female') } catch (e) {} }}>{l}</button>)}
-        {talkOnAndroid() && (msTtsReady() || talkPhoneVoice(male)) ? <span style={{ color: 'var(--muted)', fontSize: 11 }}>{!talkPhoneVoice(male) ? 'Microsoft voice' : TALK_L.id === 'th' ? 'Your phone\'s voice' : 'Your phone\'s voice, the same for both. To change it: phone Settings → Text-to-speech.'}</span>
+        {talkOnAndroid() && (msTtsReady() || talkPhoneVoice(male)) ? <span style={{ color: 'var(--muted)', fontSize: 11 }}>{!talkPhoneVoice(male) ? 'Microsoft voice' : TALK_L.id === 'th' ? 'Your phone\'s voice' : 'Your phone\'s voice. To change it: phone Settings → Text-to-speech.'}</span>
           : !msTtsReady() && <span style={{ color: 'var(--muted)', fontSize: 11 }}>(phone voice: set your server in Settings → Online copy for the Microsoft voice)</span>}
       </div>
       <div style={{ fontSize: 13 }}>Voice speed {rateBar}</div>

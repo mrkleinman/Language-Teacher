@@ -23,8 +23,8 @@ const { chromium } = require('playwright'), D=__dirname+'/', fs=require('fs')
  await click(/Start/); console.log('answers, never says a word:',await seg(async()=>'ใช่ครับ',3)); console.log((await p.innerText('#t')).slice(0,900)); await p.screenshot({path:'/tmp/end.png'})
  await click('Next segment'); await p.waitForTimeout(400); console.log('SEG2', (await p.innerText('#t')).match(/Segment \d\/\d[^\n]*/)?.[0])
  // v826: "I don't understand" = three short parts, and the chat goes on
- await p.evaluate(()=>{ const f=window.talkAskOnce; window.talkAskOnce=async(c,s,q)=>s==='T_talk_help'?JSON.stringify({meaning:'m',simpler:'ชอบรถไหมครับ',simpler_roman:'chop rot mai khrap',answer:'ชอบครับ',answer_roman:'chop khrap',answer_en:'I like it'}):f(c,s,q) })
- await p.fill('#t input:not([type=range])','ผมไม่เข้าใจครับ'); await click('Send'); await p.waitForTimeout(300); console.log('HELP',JSON.stringify((await p.innerText('#t')).match(/👩‍🏫[\s\S]*?(?=\n\n|💬)/)?.[0])); await p.screenshot({path:'/tmp/help.png'})
+ await p.evaluate(()=>{ const f=window.talkAskOnce; window.talkAskOnce=async(c,s,q)=>s==='T_talk_help'?JSON.stringify({meaning:'m',simpler:'ชอบไหมครับ',simpler_roman:'chop rot mai khrap',answer:'ชอบครับ',answer_roman:'chop khrap',answer_en:'I like it'}):f(c,s,q) })
+ await p.fill('#t input:not([type=range])','ผมไม่เข้าใจครับ'); await click('Send'); await p.waitForTimeout(300); console.log('HELP',JSON.stringify((await p.innerText('#t')).match(/👩‍🏫[\s\S]*?(?=\neveryday)/)?.[0])); await p.screenshot({path:'/tmp/help.png'})
  console.log('answers, says each asked word:',await seg(async()=>p.evaluate(()=>{const m=[...document.querySelector('#t').innerText.matchAll(/ชอบ(\S+?)ไหมครับ/g)].pop(); return 'ชอบ'+m[1]+'ครับ'})),-1)
  console.log((await p.innerText('#t')).slice(0,400))
  // v824: hands-free, a fake recogniser answers every line; nothing is tapped after Start

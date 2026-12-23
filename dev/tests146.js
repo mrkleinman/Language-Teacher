@@ -28,7 +28,7 @@ T('D3', 'a reaction turn may leave the lesson word for later only when allowed (
 T('D4', 'the turn prompt makes the reply react to what the learner said (answer a question, respond to news) before one question',
   /REACT to what they said/.test(src) && /if they asked you something, ANSWER it/.test(src) && /NOT an interview or a quiz/.test(src) && /A question is welcome but NOT needed every time/.test(src))
 T('D5', 'English typed or spoken goes to the teacher, is answered aloud in English, and is never judged as a Thai answer',
-  /if \(talkIsEnglish\(a\)\) \{/.test(src) && /return askHelp\(true, a\)/.test(src) && /s\.log\.push\(\{ who: 'teacher', text: h \}\)/.test(src))
+  /if \(talkIsEnglish\(a\)\) \{/.test(src) && /return askHelp\(true, a, talkAsksMeaning\(a\)\)/.test(src) && /s\.log\.push\(\{ who: 'teacher', text: h \}\)/.test(src))
 T('D6', 'v823: every answer uses up a try, also after a line without the word (else a segment never ends)', !/turn && !turn\.free/.test(src) && /turn\.counted = true/.test(src))
 
 // v809 (plan approved 16 Dec): a partner character, two-way turns, listening proof, English answers, things to learn, server model

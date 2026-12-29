@@ -18,4 +18,4 @@ npm ci
 node tools/build-engine.mjs        # transpiles index.html for the server jobs; run again after every app release
 node --import ./server/register.mjs server/index.mjs
 ```
-`server/start.bat` does all of that (and `git pull` first) on Windows.
+`server/start.bat` does all of that on Windows. It first pulls this branch, then merges `origin main`, so every app release reaches the server at its next start.

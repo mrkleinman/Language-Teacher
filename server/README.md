@@ -18,7 +18,7 @@ npm ci
 node tools/build-engine.mjs        # transpiles index.html for the server jobs; run again after every app release
 node --import ./server/register.mjs server/index.mjs
 ```
-`server/start.bat` does all of that (and `git pull` first) on Windows.
+`server/start.bat` does all of that on Windows. It first pulls this branch, then merges `origin main`, so every app release reaches the server at its next start.
 
 ## Voice: /api/tts
 `POST /api/tts {"lang":"th|ja|zh","text":"...","voice":"th-TH-NiwatNeural","rate":"-10%"}` returns mp3 (same access code header). Default voices: Thai Premwadee, Japanese Nanami, Chinese Xiaoxiao.

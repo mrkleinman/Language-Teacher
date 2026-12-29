@@ -19796,10 +19796,16 @@ function talkForms(thai) {
   if (TALK_L.forms) return TALK_L.forms(thai)
   return String(thai || '').split(/[\/,;|]|\(|\)/).map(x => x.replace(TALK_PUNCT_RX, '')).filter(x => /[฀-๿]/.test(x))
 }
+// v832 (Leon's 29 Dec reports): a lesson "word" can be a whole line of the learner's own (ผมจองไว้ครับ). What counts is its core (จองไว้), so "ผมจองไว้แล้วครับ" is it too.
+function talkCore(form) { const m = /^(?:ผม|ดิฉัน|ฉัน)?(.+?)(?:นะ)?(?:ครับ|ค่ะ|คะ)$/.exec(String(form || '')); return m && m[1].length >= 4 && m[1] !== form ? m[1] : '' }
+function talkOwnLine(thai) { return TALK_L.id === 'th' && talkForms(thai).some(f => /^(ผม|ดิฉัน|ฉัน).{3,}(ครับ|ค่ะ|คะ)$/.test(f)) }
+function talkSaidForms(word) { const f = talkForms(word); return f.concat(f.map(talkCore).filter(Boolean)) }
+// a lesson word joining the chat. One the learner has met already (a second round), or a line that is theirs to say, goes straight to their turn to say it
+function talkFreshWord(thai, again) { return { listened: !!again || talkOwnLine(thai), spoken: false, tries: 0 } }
 function talkLexicon(words) {
   if (TALK_L.lexicon) return TALK_L.lexicon(words)
   const set = new Set(); let maxLen = 1
-  ;(words || []).concat(TALK_GRAMMAR_TH).forEach(w => talkForms(typeof w === 'string' ? w : w && w.thai).forEach(f => { set.add(f); if (f.length > maxLen) maxLen = f.length }))
+  ;(words || []).concat(TALK_GRAMMAR_TH).forEach(w => talkSaidForms(typeof w === 'string' ? w : w && w.thai).forEach(f => { set.add(f); if (f.length > maxLen) maxLen = f.length }))
   return { set, maxLen }
 }
 // cover a Thai line with approved words (fewest unknown characters): → { words, unknown } — unknown = the runs no approved word covers
@@ -19898,18 +19904,20 @@ function talkFallbackLine(track, lex, log, male) {
 }
 // the mic often swaps a tone mark (ซ้อม heard as ซ่อม): same word apart from tone marks
 function talkNoTone(t) { return String(t || '').replace(/[\u0E48-\u0E4B]/g, '') }
-function talkSaidLoose(text, word) { if (TALK_L.saidLoose) return TALK_L.saidLoose(text, word); const flat = talkNoTone(String(text || '').replace(TALK_PUNCT_RX, '')); return talkForms(word).some(f => flat.includes(talkNoTone(f))) }
+function talkSaidLoose(text, word) { if (TALK_L.saidLoose) return TALK_L.saidLoose(text, word); const flat = talkNoTone(String(text || '').replace(TALK_PUNCT_RX, '')); return talkSaidForms(word).some(f => flat.includes(talkNoTone(f))) }
 // sound-alike: the same consonant skeleton within one slip (ไม่เชิง heard as ไม่ชื่น / ไม่ถึง), only used for the word the app just asked for
 function talkSkeleton(t) { return String(t || '').replace(TALK_PUNCT_RX, '').replace(/[\u0E30-\u0E3A\u0E40-\u0E46\u0E47-\u0E4E]/g, '') }
 function talkEdit(a, b) { const d = []; for (let i = 0; i <= a.length; i++) { d[i] = [i]; for (let j = 1; j <= b.length; j++) d[i][j] = i === 0 ? j : Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) } return d[a.length][b.length] }
 function talkSaidSound(text, word) {
   if (TALK_L.saidSound) return TALK_L.saidSound(text, word)
-  const ans = talkSkeleton(text)
-  return talkForms(word).some(f => { const k = talkSkeleton(f); if (k.length < 3) return false
+  // v832: ห before a soft consonant is silent (ไหว heard for ไว้), so it is also compared without it
+  const near = (ans, k) => { if (k.length < 3) return false
     for (let L = k.length - 1; L <= k.length + 1; L++) for (let i = 0; i + L <= ans.length; i++) { const w = ans.slice(i, i + L); if (w[0] === k[0] && talkEdit(w, k) <= 1) return true }
-    return false })
+    return false }
+  const quiet = t => String(t || '').replace(/ห(?=[งญนมยรลว])/g, ''), flat = String(text || '').replace(TALK_PUNCT_RX, '')
+  return talkSaidForms(word).some(f => near(talkSkeleton(flat), talkSkeleton(f)) || near(talkSkeleton(quiet(flat)), talkSkeleton(quiet(f))))
 }
-function talkSaid(text, word) { if (TALK_L.said) return TALK_L.said(text, word); const flat = String(text || '').replace(TALK_PUNCT_RX, ''); return talkForms(word).some(f => flat.includes(f) || (/ซูเปอร์|ซุปเปอร์|ซุปเปอ|ซูเปอ/.test(f) && talkSuper(flat).includes(talkSuper(f)))) }
+function talkSaid(text, word) { if (TALK_L.said) return TALK_L.said(text, word); const flat = String(text || '').replace(TALK_PUNCT_RX, ''); return talkSaidForms(word).some(f => flat.includes(f) || (/ซูเปอร์|ซุปเปอร์|ซุปเปอ|ซูเปอ/.test(f) && talkSuper(flat).includes(talkSuper(f)))) }
 const talkSuper = t => String(t).replace(/ซุปเปอร์|ซูเปอร์|ซุปเปอ(?!ร)|ซูเปอ(?!ร)/g, 'ซูเปอร์').replace(/มาร์เก็ต|มาเก็ต|มาร์เกต|มาเก็ท|มาร์เก็ท/g, 'มาร์เก็ต')
 // v828 (owner 23 Dec: "the track is really struggling with me saying supermarket"): the phone's Thai listener writes a borrowed word in English letters ("ผมไป Supermarket ครับ"),
 // so the Thai word was never found. A run of English letters that is the word's own English meaning AND sounds like it (same consonants) is put back into Thai.
@@ -20010,9 +20018,12 @@ function talkOverused(log, approved, targets) {
 }
 // v824 (owner 22 Dec, driving: "it needs to go into the next segment without me having to press anything"): hands-free rolls on by itself, but every word of the
 // track gets ONE segment per chat, so the chat still ends; words that were let go wait for the next chat.
+// v832 (Leon 29 Dec: "why isn't the whole practice in one session"): the words that were missed come back at the END OF THE SAME CHAT, once, instead of behind a
+// button in a new one. Still bounded: at most two rounds per word per chat.
 function talkRollWords(focus, st) {
-  const prior = st.prior || {}, had = new Set((st.session || []).concat(Object.keys(st.progress || {})))
-  return focus.filter(f => !had.has(f.thai) && !talkCovered(prior[f.thai])).sort((a, b) => (prior[a.thai] && prior[a.thai].tries ? 1 : 0) - (prior[b.thai] && prior[b.thai].tries ? 1 : 0)).slice(0, TALK.sessionWords)
+  const prior = st.prior || {}, prog = st.progress || {}, had = new Set((st.session || []).concat(Object.keys(prog))), again = new Set(st.again || [])
+  const fresh = focus.filter(f => !had.has(f.thai) && !talkCovered(prior[f.thai])).sort((a, b) => (prior[a.thai] && prior[a.thai].tries ? 1 : 0) - (prior[b.thai] && prior[b.thai].tries ? 1 : 0))
+  return (fresh.length ? fresh : focus.filter(f => had.has(f.thai) && !talkCovered(prog[f.thai]) && !talkCovered(prior[f.thai]) && !again.has(f.thai))).slice(0, TALK.sessionWords)
 }
 function talkSegmentSummary(st) { const w = st.segWords || [], n = w.filter(x => talkCovered(st.progress[x])).length; return 'Segment ' + (st.segNo || 1) + ' finished. You said ' + n + ' of ' + w.length + ' words.' }
 function talkGoodbye(male) { if (TALK_L.goodbye) return TALK_L.goodbye(male); return male === false ? { thai: 'ดีมากค่ะ แล้วเจอกันนะคะ', english: 'Great. See you later!' } : { thai: 'ดีมากครับ แล้วเจอกันนะครับ', english: 'Great. See you later!' } }
@@ -20153,7 +20164,7 @@ function talkTurnPrompt(ctx, st, turn, last, retry) {
       : 'The learner has not spoken yet: greet them / open the scene naturally, as yourself.\n') +
     (turn.words.length > 1 ? 'LESSON WORDS FOR THIS TURN (use BOTH in one natural question if they fit together, e.g. "ใส่ผ้าพันมือก่อนซ้อมไหมครับ" → "ใส่ผ้าพันมือก่อนซ้อมครับ"; else just the first): ' : 'LESSON WORD FOR THIS TURN: ') + turn.words.map(wordsEn).join(', ') + (turn.mode === 'listen'
       ? ' (USE IT in a short question whose natural Thai answer REPEATS the word, e.g. "วันนี้ซ้อมไหมครับ" → "ซ้อมครับ", so one exchange covers it: they hear it and say it).'
-      : ' (they have heard it: ask something whose natural answer is THIS word, so THEY say it, e.g. "ซ้อมไหมครับ" so they answer "ซ้อมครับ"; do not say the word yourself. If the word is a question or a set phrase the learner would say in their own role (e.g. นานเท่าไหร่, ไม่ต้อง, ขอบพระคุณ), set up a situation where THEY would say it, e.g. tell them you are going somewhere so they ask how long; never ask it yourself and never ask what it means). The app also shows them which word to use.') +
+      : ' (they have heard it: ask something whose natural answer is THIS word, so THEY say it, e.g. "ซ้อมไหมครับ" so they answer "ซ้อมครับ"; do not say the word yourself. If the word is a question or a set phrase the learner would say in their own role (e.g. นานเท่าไหร่, ไม่ต้อง, ขอบพระคุณ), set up a situation where THEY would say it, e.g. tell them you are going somewhere so they ask how long, and for ผมจองไว้ครับ YOU are the receptionist or waiter and ask "จองไว้ไหมครับ"; never ask it yourself and never ask what it means). The app also shows them which word to use.') +
     (turn.nudge ? ' Do this NOW, in this turn, after a short reaction (a few words) to what they said. No side topics: every turn brings in a lesson word. If they just answered without the word (e.g. only ใช่ครับ), ask once, naturally, for the fuller answer.' : ' Use it if it fits what they just said; otherwise keep the chat going.') +
     (st.sceneChanged ? ' This turn starts the new scene.' : '') + '\n' +
     'If this word does not suit the scene, change the subject to something from your OWN life where it does (e.g. ซ่อม: your car or phone broke).\n' +
@@ -20237,7 +20248,7 @@ async function talkLoadSaved(track) { try { const all = (await stGet(TALK_PROGRE
 async function talkSave(track, st) {
   try {
     const all = (await stGet(TALK_PROGRESS_KEY)) || {}
-    all[talkTrackKey(track)] = { progress: st.progress, prior: st.prior || {}, done: !!st.done, scenes: st.scenes, sceneIdx: st.sceneIdx, mistakes: st.mistakes.slice(-30), persona: st.persona || null, session: st.session || null, segWords: st.segWords || null, segNo: st.segNo || 1, segTotal: st.segTotal || 1, log: (st.log || []).slice(-40),
+    all[talkTrackKey(track)] = { progress: st.progress, prior: st.prior || {}, done: !!st.done, scenes: st.scenes, sceneIdx: st.sceneIdx, mistakes: st.mistakes.slice(-30), persona: st.persona || null, session: st.session || null, segWords: st.segWords || null, again: st.again || [], segNo: st.segNo || 1, segTotal: st.segTotal || 1, log: (st.log || []).slice(-40),
       facts: (st.facts || []).slice(-12), asked: (st.asked || []).slice(-30), turn: st.turn || null, updatedAt: new Date().toISOString() }
     const keys = Object.keys(all).sort((a, b) => String(all[b].updatedAt).localeCompare(String(all[a].updatedAt)))
     const langOf = k => (/^(ja|zh):/.exec(k) || ['', 'th'])[1]
@@ -20250,7 +20261,7 @@ function talkReportText(track, st, focus, held, cost) {
   const lines = ['TALK PRACTICE REPORT · ' + (TALK_L.id === 'th' ? '' : TALK_L.name + ' · ') + (track.date || '') + ' · ' + new Date().toLocaleString(), '',
     'Covered (you said it): ' + list(p => p.spoken).length + ' of ' + focus.length,
     ...list(p => p.spoken).map(x => '  ✓ ' + x),
-    'Heard only (they come back in a later segment):', ...list(p => p.listened && !p.spoken).map(x => '  · ' + x),
+    'Heard only (they come back in your next chat):', ...list(p => p.listened && !p.spoken).map(x => '  · ' + x),
     'Not yet practised:', ...list(p => !p.listened && !p.spoken).map(x => '  · ' + x),
     'Held back (still new in your words): ' + (held.join(', ') || 'none'), '',
     'Corrections:', ...(st.mistakes.length ? st.mistakes.map(m => '  you said: ' + m.said + '\n  better:   ' + m.better + (m.why ? '\n  why: ' + m.why : '')) : ['  none']), '',
@@ -20655,7 +20666,7 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
     const ctx = newCtx(persona); ctxRef.current = ctx
     if (resume && saved) {
       stRef.current = { scenes: saved.scenes, sceneIdx: saved.sceneIdx || 0, progress: saved.progress, mistakes: saved.mistakes || [], log: (saved.log || []).slice(), sceneChanged: true, last: null,
-        persona, prior: saved.prior || {}, facts: saved.facts || [], asked: saved.asked || [] }
+        persona, prior: saved.prior || {}, again: saved.again || [], facts: saved.facts || [], asked: saved.asked || [] }
       stRef.current.session = saved.session || Object.keys(saved.progress || {})
       stRef.current.segWords = saved.segWords || stRef.current.session; stRef.current.segNo = saved.segNo || 1; stRef.current.segTotal = saved.segTotal || 1
     } else {
@@ -20665,7 +20676,7 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
       const seg = talkSegmentWords(words.focus, prior), sess = seg.words, again = seg.left > 0 && Object.keys(prior).length > 0
       const segNo = again ? (from.segNo || 1) + 1 : 1
       const raw = talkLocalPlan(track, sess)
-      const progress = {}; sess.forEach(f => { progress[f.thai] = { listened: false, spoken: false, tries: 0 } })
+      const progress = {}; sess.forEach(f => { progress[f.thai] = talkFreshWord(f.thai) })
       hf.current.spokenNotes = 0
       stRef.current = { scenes: talkNormalisePlan(raw, sess), sceneIdx: 0, progress, prior: seg.left ? prior : {}, mistakes: [], log: [], sceneChanged: true, last: null, persona, facts: [], asked: [], session: sess.map(f => f.thai), segWords: sess.map(f => f.thai), segNo, segTotal: segNo - 1 + Math.max(1, Math.ceil((seg.left || words.focus.length) / TALK.sessionWords)) }
     }
@@ -20681,15 +20692,17 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
   }
   // v823 (owner 22 Dec: "still neverending"): a segment really ends. The partner says goodbye, the report shows, and the next six words wait behind a button
   // (v814 rolled straight on into them, so a chat had no end).
-  function rollOn(s) {   // hands-free: the next six words join the same chat, announced aloud while the next line is being written
-    if (!hfRef.current || stopRef.current) return false
+  // v832: always rolls on, hands-free or not: one chat, one partner, one report for the whole track
+  function rollOn(s) {   // the next six words join the same chat, announced aloud (hands-free) while the next line is being written
+    if (stopRef.current) return false
     const next = talkRollWords(words.focus, s); if (!next.length) return false
-    const said = talkSegmentSummary(s)
-    next.forEach(f => { s.progress[f.thai] = { listened: false, spoken: false, tries: 0 } })
-    s.session = (s.session || []).concat(next.map(f => f.thai)); s.segWords = next.map(f => f.thai); s.segNo = (s.segNo || 1) + 1; s.segTotal = Math.max(s.segTotal || 1, s.segNo)
-    const sc = talkLocalPlan(track, next).scenes[0]; sc.intro = 'Segment ' + s.segNo + ' of ' + s.segTotal + ': a few new words.'
+    const said = talkSegmentSummary(s), last = (s.session || []).includes(next[0].thai)   // last = the round of missed words
+    if (last) s.again = (s.again || []).concat(next.map(f => f.thai))
+    next.forEach(f => { s.progress[f.thai] = talkFreshWord(f.thai, last) })
+    s.session = [...new Set((s.session || []).concat(next.map(f => f.thai)))]; s.segWords = next.map(f => f.thai); s.segNo = (s.segNo || 1) + 1; s.segTotal = Math.max(s.segTotal || 1, s.segNo)
+    const sc = talkLocalPlan(track, next).scenes[0]; sc.intro = 'Segment ' + s.segNo + ' of ' + s.segTotal + (last ? ': the words you missed.' : ': a few new words.')
     s.sceneIdx = s.scenes.length; s.scenes.push(sc); s.sceneChanged = true
-    hf.current.announce = Promise.race([talkSayEnglish(said + ' Next segment.', stopRef), new Promise(r => setTimeout(r, 9000))]).catch(() => {})
+    if (hfRef.current) hf.current.announce = Promise.race([talkSayEnglish(said + (last ? ' Now the words you missed.' : ' Next segment.'), stopRef), new Promise(r => setTimeout(r, 9000))]).catch(() => {})
     return true
   }
   async function skipSegment() {   // "next": let the rest of this segment's words go
@@ -20939,10 +20952,10 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
     const dl = () => { const b = new Blob([text], { type: 'text/plain' }), u = URL.createObjectURL(b), a = document.createElement('a'); a.href = u; a.download = 'talk-report-' + new Date().toISOString().slice(0, 10) + '.txt'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(u) }
     return (
       <div className="fade-in" style={{ padding: 16, maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <h2 style={{ margin: 0 }}>{st.done ? (covered === shown.length ? '🎉 Segment finished: every word said' : '🎉 Segment finished') : 'Lesson stopped'}</h2>
+        <h2 style={{ margin: 0 }}>{st.done ? (covered === shown.length ? '🎉 Finished: every word said' : '🎉 Finished') : 'Lesson stopped'}</h2>
         <div style={{ fontSize: 13, color: 'var(--muted)' }}>{covered} of {shown.length} words said · {cost.n} AI requests · US${cost.usd.toFixed(4)}</div>
         <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 12, maxHeight: '55vh', overflow: 'auto' }}>{text}</pre>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{st.done && (n => n > 0 && <button style={{ ...btn, borderColor: 'var(--gold)', color: 'var(--gold)' }} onClick={() => start(false)}>▶ Next segment ({n} words left)</button>)(talkSegmentWords(words.focus, Object.assign({}, st.prior || {}, st.progress)).left)}<button style={btn} onClick={dl}>⬇ Download report</button><button style={btn} onClick={onBack}>Done</button></div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{st.done && (n => n > 0 && <button style={{ ...btn, borderColor: 'var(--gold)', color: 'var(--gold)' }} onClick={() => start(false)}>▶ Practise the {n} missed again</button>)(talkSegmentWords(words.focus, Object.assign({}, st.prior || {}, st.progress)).left)}<button style={btn} onClick={dl}>⬇ Download report</button><button style={btn} onClick={onBack}>Done</button></div>
       </div>)
   }
   if (phase === 'intro' || phase === 'planning') return (
@@ -20950,7 +20963,7 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h2 style={{ margin: 0 }}>🗣️ Talk practice</h2><button style={btn} onClick={onBack}>Back</button></div>
       <div style={{ fontSize: 13, color: 'var(--muted)' }}>{track.date} · {words.focus.length} lesson words{words.held.length ? ' · ' + words.held.length + ' still new (held back)' : ''}</div>
       <div style={{ fontSize: 13, lineHeight: 1.5 }}>Something wrong (too fast, a word you don't know, misheard you)? Type it and press 🐞: the report sums up the problems.</div>
-      <div style={{ fontSize: 13, lineHeight: 1.5 }}>The app talks with you in short, simple {TALK_L.name} using only words you have learnt: it reacts to what you say, then asks one question. Answer by voice (🎤) or typing. Each lesson word counts when you have <b>said</b> it. A segment is up to 6 words and then ends (hands-free goes on to the next one by itself; say "next" to skip ahead or "stop" to finish). Ask in English at any time and the teacher answers in English; ⏹ Stop gives your report.</div>
+      <div style={{ fontSize: 13, lineHeight: 1.5 }}>The app talks with you in short, simple {TALK_L.name} using only words you have learnt: it reacts to what you say, then asks one question. Answer by voice (🎤) or typing. Each lesson word counts when you have <b>said</b> it. The whole track is one chat, six words at a time; words you miss come back once at the end. Say "next" to skip ahead or "stop" to finish. Ask in English at any time and the teacher answers in English; ⏹ Stop gives your report.</div>
       {!words.focus.length && <div style={{ color: '#ef4444', fontSize: 13 }}>This track has no lesson words you have met yet.</div>}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>Voice:
         {[['Man', true], ['Woman', false]].map(([l, m]) => <button key={l} style={{ ...btn, padding: '6px 10px', borderColor: male === m ? 'var(--gold)' : 'var(--border)' }} onClick={() => { setMale(m); try { localStorage.setItem('tt-talk-voice', m ? 'male' : 'female') } catch (e) {} }}>{l}</button>)}

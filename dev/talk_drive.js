@@ -15,13 +15,13 @@ const { chromium } = require('playwright'), D=__dirname+'/', fs=require('fs')
  console.log(ok); await p.waitForTimeout(800)
  console.log(await p.$$eval('#t button',x=>x.map(e=>e.innerText)))
  const click=t=>p.locator('#t button',{hasText:t}).first().click()
- const seg=async(ans,failAt)=>{ let n=0; for(;n<40;n++){ await p.waitForTimeout(250); const txt=await p.innerText('#t'); if(/Segment finished/.test(txt)) break
+ const seg=async(ans,failAt)=>{ let n=0; for(;n<40;n++){ await p.waitForTimeout(250); const txt=await p.innerText('#t'); if(/🎉 Finished/.test(txt)) break
    if(n===failAt){ await p.evaluate(()=>{window.fail=2}) }
    await p.fill('#t input:not([type=range])',await ans(n)); await click('Send')
    if(n===failAt){ await p.waitForTimeout(400); console.log('ERR:',(await p.innerText('#t')).match(/Your desktop[^\n]*/)?.[0]); await p.screenshot({path:'/tmp/err.png'}); await click('Try again') } }
    return n }
  await click(/Start/); console.log('answers, never says a word:',await seg(async()=>'ใช่ครับ',3)); console.log((await p.innerText('#t')).slice(0,900)); await p.screenshot({path:'/tmp/end.png'})
- await click('Next segment'); await p.waitForTimeout(400); console.log('SEG2', (await p.innerText('#t')).match(/Segment \d\/\d[^\n]*/)?.[0])
+ await click(/Practise the \d+ missed again/); await p.waitForTimeout(400); console.log('SEG2', (await p.innerText('#t')).match(/Segment \d\/\d[^\n]*/)?.[0])
  // v826: "I don't understand" = three short parts, and the chat goes on
  await p.evaluate(()=>{ const f=window.talkAskOnce; window.talkAskOnce=async(c,s,q)=>s==='T_talk_help'?JSON.stringify({meaning:'m',simpler:'ชอบไหมครับ',simpler_roman:'chop rot mai khrap',answer:'ชอบครับ',answer_roman:'chop khrap',answer_en:'I like it'}):f(c,s,q) })
  await p.fill('#t input:not([type=range])','ผมไม่เข้าใจครับ'); await click('Send'); await p.waitForTimeout(300); console.log('HELP',JSON.stringify((await p.innerText('#t')).match(/👩‍🏫[\s\S]*?(?=\neveryday)/)?.[0])); await p.screenshot({path:'/tmp/help.png'})
@@ -35,11 +35,11 @@ const { chromium } = require('playwright'), D=__dirname+'/', fs=require('fs')
  await p2.evaluate(()=>{ localStorage.setItem('tt-talk-handsfree','on'); window.asks=0
   window.talkAskOnce=async(ctx,stage,prompt)=>{ asks++; if(asks>=5&&asks<=8){const e=new Error('CLAUDE UNREACHABLE (Failed to fetch) — x'); e.fatalProvider={reason:'UNREACHABLE'}; throw e}
    const m=/LESSON WORD FOR THIS TURN: ([^ ]+)/.exec(prompt); return JSON.stringify({understood:true,acceptable:true,thai:'ชอบ'+m[1]+'ไหมครับ',english:'q'}) }
-  window.appSleep=async()=>{}; window.talkPauseMs=()=>20; window.talkSpeak=()=>new Promise(r=>setTimeout(()=>r('ms'),40)); window.talkSayEnglish=async t=>{said.push(t)}
+  window.partners=new Set(); window.appSleep=async()=>{}; window.talkPauseMs=()=>20; window.talkSpeak=()=>new Promise(r=>setTimeout(()=>r('ms'),40)); window.talkSayEnglish=async t=>{said.push(t)}
   const W=['ข้าว','ซ่อม','ลง','เกิด','ธนาคาร','เตรียม','รถ','บ้าน'], vocab=W.concat(['ชอบ']).map((w,i)=>({id:i,thai:w,english:'w'+i,status:'learning'}))
   ReactDOM.createRoot(document.getElementById('t')).render(React.createElement(TalkPractice,{track:{id:'t2',date:'d',pairs:[],keywords:W.map(t=>({thai:t,english:t}))},vocab,apiKey:'k',onBack(){}})) })
  await p2.waitForTimeout(400); console.log('hands-free button:',await p2.locator('#t [data-talk-handsfree]').innerText())
- await p2.locator('#t button',{hasText:/Start/}).first().click(); await p2.waitForFunction(()=>/Segment finished/.test(document.querySelector('#t').innerText),null,{timeout:15000}).catch(async()=>console.log('STUCK',await p2.evaluate(()=>[n,asks,said,document.querySelector('#t').innerText.slice(-900)])))
+ await p2.locator('#t button',{hasText:/Start/}).first().click(); await p2.waitForFunction(()=>/🎉 Finished/.test(document.querySelector('#t').innerText),null,{timeout:15000}).catch(async()=>console.log('STUCK',await p2.evaluate(()=>[n,asks,said,document.querySelector('#t').innerText.slice(-900)])))
  console.log('hands-free: ended by itself after',await p2.evaluate(()=>n),'spoken answers; said aloud:',await p2.evaluate(()=>said)); 
  // v825: Japanese. Hands-free, the desktop listener chosen on purpose: the phone recogniser (ja-JP) must be used and /api/stt never called
  const p3=await b.newPage({viewport:{width:412,height:860}}), stt=[]; p3.on('pageerror',e=>console.log('PAGEERR',e.message.slice(0,300)))
@@ -52,7 +52,7 @@ const { chromium } = require('playwright'), D=__dirname+'/', fs=require('fs')
   const W=['食べる','忙しい','行く','好き','水','猫','飲む','仕事'], vocab=RAW_JAPANESE_VOCAB.filter(w=>W.concat(['今日','昨日']).includes(w.japanese)).map(w=>({...w,status:'learning'}))
   ReactDOM.createRoot(document.getElementById('t')).render(React.createElement(TalkPractice,{lang:'ja',track:{createdAt:'j1',date:'d',speechStyle:'natural',pairs:[],keywords:W.map(t=>({japanese:t,thai:t,english:t}))},vocab,apiKey:'k',onBack(){}})) })
  await p3.waitForTimeout(400); await p3.screenshot({path:'/tmp/ja0.png'}); await p3.locator('#t button',{hasText:/Start/}).first().click(); await p3.waitForTimeout(260); await p3.screenshot({path:'/tmp/ja1.png'})
- await p3.waitForFunction(()=>/Segment finished/.test(document.querySelector('#t').innerText),null,{timeout:15000}).catch(async()=>console.log('STUCK',(await p3.innerText('#t')).slice(-600)))
+ await p3.waitForFunction(()=>/🎉 Finished/.test(document.querySelector('#t').innerText),null,{timeout:15000}).catch(async()=>console.log('STUCK',(await p3.innerText('#t')).slice(-600)))
  console.log('Japanese hands-free: spoken answers',await p3.evaluate(()=>n),'· recogniser',await p3.evaluate(()=>[...langs]),'· desktop listener calls',stt.length,'· said aloud',await p3.evaluate(()=>said),'· lines',await p3.evaluate(()=>[...new Set(lines)])); console.log((await p3.innerText('#t')).slice(0,700))
  // v827: Mandarin. Hands-free, the desktop listener chosen on purpose: the phone recogniser (zh-CN) must be used and /api/stt never called
  const p4=await b.newPage({viewport:{width:412,height:860}}), stt4=[]; p4.on('pageerror',e=>console.log('PAGEERR',e.message.slice(0,300)))
@@ -65,7 +65,7 @@ const { chromium } = require('playwright'), D=__dirname+'/', fs=require('fs')
   const W=['吃','忙','去','喜欢','水','朋友','喝','工作'], vocab=RAW_MANDARIN_VOCAB.filter(w=>W.concat(['今天','昨天']).includes(w.chinese)).map(w=>({...w,status:'learning'}))
   ReactDOM.createRoot(document.getElementById('t')).render(React.createElement(TalkPractice,{lang:'zh',track:{createdAt:'z1',date:'d',speechStyle:'natural',pairs:[],keywords:W.map(t=>({chinese:t,thai:t,english:t}))},vocab,apiKey:'k',onBack(){}})) })
  await p4.waitForTimeout(400); await p4.screenshot({path:'/tmp/zh0.png'}); await p4.locator('#t button',{hasText:/Start/}).first().click(); await p4.waitForTimeout(260); await p4.screenshot({path:'/tmp/zh1.png'})
- await p4.waitForFunction(()=>/Segment finished/.test(document.querySelector('#t').innerText),null,{timeout:15000}).catch(async()=>console.log('STUCK',(await p4.innerText('#t')).slice(-600)))
+ await p4.waitForFunction(()=>/🎉 Finished/.test(document.querySelector('#t').innerText),null,{timeout:15000}).catch(async()=>console.log('STUCK',(await p4.innerText('#t')).slice(-600)))
  console.log('Mandarin hands-free: spoken answers',await p4.evaluate(()=>n),'· recogniser',await p4.evaluate(()=>[...langs]),'· desktop listener calls',stt4.length,'· said aloud',await p4.evaluate(()=>said),'· lines',await p4.evaluate(()=>[...new Set(lines)])); console.log((await p4.innerText('#t')).slice(0,700))
  // v827: pause with a question open, resume: the same question again, no new request to the AI
  await p4.evaluate(()=>{ localStorage.setItem('tt-talk-handsfree','off'); window.reqs=0; const f=window.talkAskOnce; window.talkAskOnce=(...a)=>{reqs++;return f(...a)}; const d=document.createElement('div'); d.id='t5'; document.getElementById('t').remove(); document.body.appendChild(d)

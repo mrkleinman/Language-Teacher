@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="Thai Teacher"/>
-<meta name="app-version" content="v829"/>
+<meta name="app-version" content="v831"/>
   <title>Thai Teacher</title>
   <link rel="manifest" href="./manifest.json"/>
   <style>html,body,#root{margin:0;padding:0;height:100%;background:#0b1120}body{overflow-x:hidden;-webkit-tap-highlight-color:transparent}</style>
@@ -19,7 +19,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
   <script>
-    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v829';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v829').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
+    if('serviceWorker'in navigator){const b=new Blob(["const CACHE='tt-v831';self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!=='tt-v831').map(k=>caches.delete(k)))));self.clients.claim()});self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;const u=new URL(e.request.url);if(u.pathname==='/'||u.pathname.endsWith('index.html'))return;e.respondWith(caches.open(CACHE).then(c=>fetch(e.request).then(r=>{c.put(e.request,r.clone());return r}).catch(()=>caches.match(e.request))))});"],{type:'text/javascript'});navigator.serviceWorker.register(URL.createObjectURL(b)).catch(()=>{});}
     let dp;
     window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;document.getElementById('ib').style.display='flex'});
     function installApp(){if(dp){dp.prompt();dp.userChoice.then(()=>{dp=null;document.getElementById('ib').style.display='none'})}}
@@ -19757,11 +19757,11 @@ function talkSplitScripts(text) {
   if (at < t.length) out.push({ th: false, text: t.slice(at) })
   return out.map(x => ({ th: x.th, text: x.text.replace(/\s+/g, ' ').trim() })).filter(x => x.text && (x.th || /[A-Za-z0-9฀-๿]/.test(x.text)))
 }
-// v829 (owner, 23 Dec): on an Android phone the conversation speaks with the phone's own voices, except the Thai man (Android has no Thai man), who
-// keeps the Microsoft voice. Conversation practice only: tracks and word cards are unchanged. Chrome on Android can only ask for a language, never
+// v829 (owner, 23 Dec): on an Android phone the conversation speaks with the phone's own voices, except the man, who keeps the Microsoft voice
+// (v830: in every language; the owner chose Man in Japanese and heard the phone's woman). Conversation practice only: tracks and word cards are unchanged. Chrome on Android can only ask for a language, never
 // for one voice of it, so the voice itself is the one chosen in the phone's text-to-speech settings.
 function talkOnAndroid() { try { return /Android/i.test(navigator.userAgent || '') } catch (e) { return false } }
-function talkPhoneVoice(male) { return talkOnAndroid() && !(TALK_L.id === 'th' && male !== false) }
+function talkPhoneVoice(male) { return talkOnAndroid() && male === false }
 // true = spoken (or stopped on purpose), false = no sound. On Android a missing voice can stay silent without any event, so there is a time limit:
 // hands-free must never wait for ever.
 function talkBrowserSay(text, lang, rate, onStart) {
@@ -20990,7 +20990,7 @@ function TalkPractice({ track: track0, vocab: vocab0, apiKey, onBack, lang }) {
       {!words.focus.length && <div style={{ color: '#ef4444', fontSize: 13 }}>This track has no lesson words you have met yet.</div>}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>Voice:
         {[['Man', true], ['Woman', false]].map(([l, m]) => <button key={l} style={{ ...btn, padding: '6px 10px', borderColor: male === m ? 'var(--gold)' : 'var(--border)' }} onClick={() => { setMale(m); try { localStorage.setItem('tt-talk-voice', m ? 'male' : 'female') } catch (e) {} }}>{l}</button>)}
-        {talkOnAndroid() && (msTtsReady() || talkPhoneVoice(male)) ? <span style={{ color: 'var(--muted)', fontSize: 11 }}>{!talkPhoneVoice(male) ? 'Microsoft voice' : TALK_L.id === 'th' ? 'Your phone\'s voice' : 'Your phone\'s voice, the same for both. To change it: phone Settings → Text-to-speech.'}</span>
+        {talkOnAndroid() && (msTtsReady() || talkPhoneVoice(male)) ? <span style={{ color: 'var(--muted)', fontSize: 11 }}>{!talkPhoneVoice(male) ? 'Microsoft voice' : TALK_L.id === 'th' ? 'Your phone\'s voice' : 'Your phone\'s voice. To change it: phone Settings → Text-to-speech.'}</span>
           : !msTtsReady() && <span style={{ color: 'var(--muted)', fontSize: 11 }}>(phone voice: set your server in Settings → Online copy for the Microsoft voice)</span>}
       </div>
       <div style={{ fontSize: 13 }}>Voice speed {rateBar}</div>
@@ -29974,6 +29974,88 @@ function thaiDropRepeatedBridges(pairs) {
   })
   return { pairs: out, dropped }
 }
+// v831 (owner review of the 18-23 Dec server tracks) — more rules in code, no paid call, run once before the text is frozen. Off switch:
+// localStorage tt-th-rules831=off. Live: "Tell him it has been a long time" on Somchai's greeting to Nida; "Say you've already had lunch, they
+// know" (the cue's "you know" turned into "they know"); "Say he thinks they should buy new gloves" on Somchai's own opinion; Nida asking
+// "นิดาเตรียมอะไรบ้างคะ / What are you preparing, Nida?"; "รถเมล์สาย แปด" (a space inside the number, a dead pause in the voice).
+function thaiRules831On() { try { return localStorage.getItem('tt-th-rules831') !== 'off' } catch (e) { return true } }
+const TH831_SELF_VERB = { is: 'are', was: 'were', has: 'have', does: 'do', "isn't": "aren't", "wasn't": "weren't", "hasn't": "haven't", "doesn't": "don't" }
+function _th831SelfVerb(v) {
+  const l = v.toLowerCase(); let r
+  if (TH831_SELF_VERB[l]) r = TH831_SELF_VERB[l]
+  else if (/[^aeiou]ies$/.test(l)) r = l.slice(0, -3) + 'y'
+  else if (/(ch|sh|ss|x|zz|o)es$/.test(l)) r = l.slice(0, -2)
+  else if (/[^su]s$/.test(l)) r = l.slice(0, -1)
+  else r = l
+  return v[0] === v[0].toUpperCase() ? r[0].toUpperCase() + r.slice(1) : r
+}
+// "Say he thinks …" on the speaker's OWN first-person line (no เขา / เธอ in the Thai, the English says I / my / we / let's and names no he / she)
+function thaiCueSelfFix(cue, speaker, thai, english) {
+  const s = String(cue || ''), g = thaiSpeakerMapGender(speaker), en = String(english || '')
+  if (!g || !s) return s
+  const pr = g === 'male' ? 'he' : 'she', m = s.match(new RegExp('^(\\s*Say\\s+)(' + pr + ')\\s+([A-Za-z\']+)', 'i'))
+  if (!m || /(เขา|เธอ|ท่าน|พวกเขา)/.test(String(thai || ''))) return s
+  if (/\b(he|she|him|her|his|hers|himself|herself)\b/i.test(en) || !/\b(I|I'm|I've|I'll|I'd|my|me|mine|we|we're|us|our|let's)\b/i.test(en)) return s
+  let rest = s.slice(m[0].length)
+  rest = g === 'male' ? rest.replace(/\bhimself\b/g, 'yourself').replace(/\bhis\b/g, 'your').replace(/\bhim\b/g, 'you').replace(/\bhe\b/g, 'you')
+                      : rest.replace(/\bherself\b/g, 'yourself').replace(/\bher\b/g, 'your').replace(/\bshe\b/g, 'you')
+  return m[1] + 'you ' + _th831SelfVerb(m[3]) + rest
+}
+// "they" left in a cue where the line speaks to "you" ("…, they know, …", "they really have to go") — only when the English has "you" and no
+// they / them / their, and the cue names no group the "they" could be
+function thaiCueTheyFix(cue, english) {
+  const s = String(cue || ''), en = String(english || '')
+  if (!/\bthey\b|\bthem\b|\btheir\b|\bthey'(re|ve|ll|d)\b/i.test(s) || !/\byou\b/i.test(en) || /\b(they|them|their|theirs)\b/i.test(en)) return s
+  if (/\b(people|friends|kids|children|everyone|everybody|both|guys|staff|parents|students|family|team|neighbou?rs|customers|others|we)\b/i.test(s)) return s
+  if (!/^\s*(Say|Tell|Ask|Suggest|Offer|Remind|Warn|Reassure|Agree|Answer|Reply)\b/i.test(s)) return s
+  return s.replace(/\bthey're\b/gi, "you're").replace(/\bthey've\b/gi, "you've").replace(/\bthey'll\b/gi, "you'll").replace(/\bthey'd\b/gi, "you'd")
+    .replace(/\bthey\b/g, 'you').replace(/\bThey\b/g, 'You').replace(/\bthem\b/g, 'you').replace(/\btheirs\b/g, 'yours').replace(/\btheir\b/g, 'your')
+}
+// a speaker calls the person they speak to by their OWN name ("นิดาเตรียมอะไรบ้างคะ / What are you preparing, Nida?" on Nida's line) — the
+// English names the speaker while speaking to "you", so the name is the listener's
+function thaiOwnNameAddressFix(p, ents) {
+  if (!p || !p.thai || (p.speaker !== 'A' && p.speaker !== 'B')) return null
+  const me = (ents || []).find(e => e && e.speaker === p.speaker && e.surface), you = (ents || []).find(e => e && e.speaker === (p.speaker === 'A' ? 'B' : 'A') && e.surface)
+  if (!me || !you || !me.en || !you.en || me.surface === you.surface || p.thai.indexOf(me.surface) < 0) return null
+  const en = String(p.english || ''), esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), reMe = new RegExp('\\b' + esc(me.en) + '\\b')
+  if (!reMe.test(en) || !/\byou(r|rs)?\b/i.test(en) || new RegExp('\\b' + esc(me.en) + '\\s+(and|or)\\b|\\b(I|I\'m|my)\\b', 'i').test(en)) return null
+  return { thai: p.thai.split(me.surface).join(you.surface), english: en.replace(new RegExp('\\b' + esc(me.en) + '\\b', 'g'), you.en) }
+}
+// a space inside a numbered thing ("สาย แปด", "ห้อง สาม") — the voice pauses on it
+const TH831_NUM = 'หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ'
+function thaiNumberSpaceFix(th) { return String(th || '').replace(new RegExp('(สาย|เบอร์|ห้อง|ชั้น|ประตู|ทางออก|ช่อง|โต๊ะ|ซอย|ข้อ|รอบที่|ครั้งที่|คันที่|ที่)\\s+(' + TH831_NUM + ')', 'g'), '$1$2') }
+function _th831Carry(p, np) {
+  if (p._semVerdicts) np._semVerdicts = { cue: p._semVerdicts.cue ? { ...p._semVerdicts.cue, key: _semCacheKey('cue', np) } : null, nat: p._semVerdicts.nat ? { ...p._semVerdicts.nat, key: _semCacheKey('nat', np) } : null }
+  return np
+}
+function thaiFinalRules831Pass(pairs, track) {
+  let ents = []; try { ents = thaiSceneNameEntries(track) || [] } catch (e) { ents = [] }
+  const fixed = { framingCue: 0, selfCue: 0, theyCue: 0, ownName: 0, numSpace: 0, bridgeRepeat: 0 }, notes = []
+  const seen = new Set(), out = []
+  ;(pairs || []).forEach(p => {
+    if (!p) { out.push(p); return }
+    let np = p
+    const kind = classifyTrackPair(p)
+    if (np.prompt && (np.speaker === 'A' || np.speaker === 'B')) {
+      let c = np.prompt
+      if (kind === 'FRAMING') { const g = thaiSpeakerMapGender(np.speaker === 'A' ? 'B' : 'A'); if (g) { const c2 = _cuePronounsFor(c, g === 'male' ? 'm' : 'f'); if (c2 !== c) { fixed.framingCue++; c = c2 } } }
+      else {
+        const c2 = thaiCueSelfFix(c, np.speaker, np.thai, np.english); if (c2 !== c) { fixed.selfCue++; c = c2 }
+        const c3 = thaiCueTheyFix(c, np.english); if (c3 !== c) { fixed.theyCue++; c = c3 }
+      }
+      if (c !== np.prompt) { notes.push('"' + np.prompt.slice(0, 50) + '" → "' + c.slice(0, 50) + '"'); np = _th831Carry(p, { ...np, prompt: c, _cue831: { from: np.prompt, to: c } }) }
+    }
+    const on = thaiOwnNameAddressFix(np, ents)
+    if (on) { fixed.ownName++; notes.push(np.thai + ' → ' + on.thai); np = _th831Carry(p, { ...np, thai: on.thai, english: on.english, _ownName831: { from: np.thai, to: on.thai } }) }
+    const ns = np.thai ? thaiNumberSpaceFix(np.thai) : np.thai
+    if (ns !== np.thai) { fixed.numSpace++; np = _th831Carry(p, { ...np, thai: ns }) }
+    const k = np.thai ? thaiNormLine(np.thai) : ''
+    if (kind === 'BRIDGE' && k.length >= 8 && seen.has(k)) { fixed.bridgeRepeat++; notes.push('dropped repeated bridge ' + np.thai); return }
+    if (k) seen.add(k)
+    out.push(np)
+  })
+  return { pairs: out, fixed, notes, total: Object.values(fixed).reduce((a, b) => a + b, 0) }
+}
 function thaiFinalCueTidyPass(pairs) {
   let fixed = 0
   const out = (pairs || []).map(p => {
@@ -37242,6 +37324,8 @@ async function finaliseMainTrack(track, adapter, ctx) {
     if (ct.fixed) log && log('  🔧 LOCAL_REPAIR cue wording (no paid call): ' + ct.fixed + ' cue(s) tidied (a name repeated in brackets, or "Say goodbye" over a line with no goodbye)') }
   if (dailyV693On() && adapter.lang === 'th' && thaiRules816On()) { const cl = thaiFinalCueListenerPass(t.pairs, t); t = { ...t, pairs: cl.pairs }
     if (cl.fixed.length) log && log('  🔧 LOCAL_REPAIR cue listener (no paid call): ' + cl.fixed.length + ' cue(s) now name / refer to the person spoken to: ' + cl.fixed.slice(0, 4).map(x => '"' + x.before.slice(0, 50) + '" → "' + x.after.slice(0, 50) + '"').join(' | ')) }
+  if (dailyV693On() && adapter.lang === 'th' && thaiRules831On()) { const r8 = thaiFinalRules831Pass(t.pairs, t); t = { ...t, pairs: r8.pairs }
+    if (r8.total) log && log('  🔧 LOCAL_REPAIR v831 rules (no paid call): ' + Object.entries(r8.fixed).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join(' · ') + (r8.notes.length ? ' · ' + r8.notes.slice(0, 4).join(' | ') : '')) }
   if (dailyV693On() && adapter.lang === 'th' && thaiRules816On()) { const rb = thaiDropRepeatedBridges(t.pairs); t = { ...t, pairs: rb.pairs }
     if (rb.dropped.length) log && log('  🔧 LOCAL_REPAIR repeated line (no paid call): ' + rb.dropped.length + ' bridge line(s) that only repeated the line before were removed: ' + rb.dropped.slice(0, 4).join(' | ')) }
   // v818 (owner review of the 10-18 Dec Japanese tracks) — rules in code, no paid call: の？ on bare casual yes/no questions, cue wording,
@@ -38134,7 +38218,9 @@ function mainCoherenceLabel(mc) {
   if (!mc) return 'not recorded'
   if (mc.offline) return 'n/a (offline)'
   if (mc.state !== 'VERIFIED') return 'UNVERIFIED' + (mc.reason ? ' (' + mc.reason + ')' : '')
-  return (mc.passed ? 'PASS' : 'FAIL') + ' overall ' + mc.overall + '/5 (threshold ' + (mc.threshold || MAIN_COHERENCE_THRESHOLD) + ')' +
+  const _thr = mc.threshold || MAIN_COHERENCE_THRESHOLD, _low = (mc.sectionScores || []).filter(d => d && d.score != null && d.score < _thr)
+  return (mc.passed ? 'PASS' : 'FAIL') + ' overall ' + mc.overall + '/5 (threshold ' + _thr + ')' +
+    (!mc.passed && mc.overall >= _thr && _low.length ? ' · fails because ' + _low.map(d => d.sceneId + '=' + d.score).join(' ') + ' scored below ' + _thr : '') +
     (mc.sectionScores ? ' · ' + mc.sectionScores.map(d => d.sceneId + '=' + (d.score != null ? d.score : '?')).join(' ') : '') +
     (mc.before ? ' · before repair ' + mc.before.overall + '/5' : '') + (mc.repair ? ' · repair ' + mc.repair.replaced + ' line(s) / ' + mc.repair.calls + ' call(s)' : '')
 }
